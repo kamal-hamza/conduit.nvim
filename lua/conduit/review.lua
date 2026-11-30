@@ -763,6 +763,37 @@ function M.reject_all()
     end
 end
 
+---The reviewed path of buffer `buf`'s file; notifies when it has no changes.
+---@param buf integer
+---@return string?
+local function buf_path(buf)
+    local name = vim.api.nvim_buf_get_name(buf)
+    local path = name ~= "" and fs.canonical(name) or nil
+    if not path or not M.files[path] then
+        vim.notify("[conduit] no agent changes to review in this buffer", vim.log.levels.INFO)
+        return nil
+    end
+    return path
+end
+
+---Accept the agent's changes to buffer `buf`'s file.
+---@param buf integer 0 for the current buffer
+function M.accept_buf(buf)
+    local path = buf_path(buf)
+    if path then
+        M.accept(path)
+    end
+end
+
+---Reject the agent's changes to buffer `buf`'s file.
+---@param buf integer 0 for the current buffer
+function M.reject_buf(buf)
+    local path = buf_path(buf)
+    if path then
+        M.reject(path)
+    end
+end
+
 ---Quickfix items: one per hunk, or one per created or deleted file.
 ---@return vim.quickfix.entry[]
 function M.qflist()
@@ -783,6 +814,16 @@ function M.qflist()
         end
     end
     return items
+end
+
+---Open the changes waiting for review in the quickfix list.
+function M.open_qf()
+    local items = M.qflist()
+    if #items == 0 then
+        return vim.notify("[conduit] no agent changes to review", vim.log.levels.INFO)
+    end
+    vim.fn.setqflist({}, " ", { title = "conduit review", items = items })
+    vim.cmd("botright copen")
 end
 
 ---How many files changed for `handler` are waiting for review.

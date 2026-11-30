@@ -371,6 +371,5 @@ require("conduit").option({key?}, {value?})
 require("conduit").sandbox_info()        What the sandbox allows, as lines.
 require("conduit").cancel()              Cancel running requests.
 require("conduit").stop()                Stop all agents.
-require("conduit").agent({name?})        The agent object (started lazily).
 
  vim:tw=78:ts=8:ft=help:norl:

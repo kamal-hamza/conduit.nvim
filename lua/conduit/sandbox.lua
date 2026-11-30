@@ -492,4 +492,54 @@ function M.is_bypass(value)
     return v == "bypasspermissions" or v == "bypass" or v == "yolo" or v == "fullaccess"
 end
 
+---Why session option `option` may not be set to `value`, or nil if it may. The
+---sandbox can't see what a bypass mode lets through, so those are refused
+---unless `sandbox.bypass` allows them.
+---@param option conduit.Option
+---@param value string
+---@return string? err
+function M.check_option(option, value)
+    local is_mode = option.category == "mode" or option.legacy == "mode" or option.id == "mode"
+    if is_mode and M.enabled() and not opts().bypass and M.is_bypass(value) then
+        return ("mode %q skips every permission check; set sandbox.bypass = true to allow it"):format(value)
+    end
+end
+
+---What the sandbox allows, as lines (for `:Conduit sandbox`).
+---@return string[]
+function M.describe()
+    if not M.enabled() then
+        return { "sandbox: off (sandbox.enabled = false)" }
+    end
+    local cfg = opts()
+    local lines = {
+        "roots: " .. table.concat(
+            vim.tbl_map(function(r)
+                return vim.fn.fnamemodify(r, ":~")
+            end, M.roots()),
+            ", "
+        ),
+        "outside the roots: " .. cfg.outside,
+        ("commands: %d allowed, %d denied patterns, otherwise %s"):format(
+            #cfg.commands.allow,
+            #cfg.commands.deny,
+            cfg.commands.default
+        ),
+    }
+    if cfg.isolation.enabled then
+        table.insert(
+            lines,
+            ("isolation: %s, network %s, env %s"):format(
+                M.backend() or ("unavailable (" .. cfg.isolation.unavailable .. ")"),
+                cfg.isolation.network and "on" or "off",
+                cfg.isolation.env
+            )
+        )
+    else
+        table.insert(lines, "isolation: off")
+    end
+    table.insert(lines, "bypass mode: " .. (cfg.bypass and "allowed" or "blocked"))
+    return lines
+end
+
 return M

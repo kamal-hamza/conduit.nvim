@@ -173,7 +173,7 @@ function M.actions(origin)
             history.jump(entry, origin)
             local buf = vim.api.nvim_win_get_buf(origin)
             local last = math.min(entry.line2, vim.api.nvim_buf_line_count(buf))
-            require("conduit").inline(
+            require("conduit.inline").request(
                 math.min(entry.line1, last),
                 last,
                 entry.prompt,

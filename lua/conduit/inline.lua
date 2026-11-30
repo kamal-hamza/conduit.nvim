@@ -588,7 +588,8 @@ function M.continue(entry, question)
     if not buf then
         return vim.notify("[conduit] that entry's file is gone", vim.log.levels.WARN)
     end
-    local agent = require("conduit").agent(entry.agent or config.options.inline.agent)
+    local agents = require("conduit.agents")
+    local agent = agents.get_or_create(entry.agent or agents.inline_name())
     if not agent then
         return
     end
@@ -619,6 +620,103 @@ function M.continue(entry, question)
         end,
         on_submit = run,
     })
+end
+
+---A request about lines `line1`..`line2` of the current buffer, from the
+---current window. Opens the prompt when `instruction` is omitted; a mode
+---prefix in `instruction` (`?` ask, `!` edit) overrides `mode`.
+---@param line1 integer
+---@param line2 integer
+---@param instruction? string
+---@param mode? conduit.InlineMode Defaults to "auto"
+---@return conduit.InlineJob? job When `instruction` is given
+function M.request(line1, line2, instruction, mode)
+    local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    if vim.bo[buf].filetype == "conduit" then
+        vim.notify("[conduit] make requests from a file, not the sidebar (f follows up)", vim.log.levels.INFO)
+        return nil
+    end
+    local agents = require("conduit.agents")
+    local prompt = require("conduit.ui.prompt")
+    local agent_name = agents.inline_name()
+    ---@param text string
+    ---@param chosen? conduit.InlineMode
+    ---@param overrides? table<string, string>
+    ---@return conduit.InlineJob?
+    local function run(text, chosen, overrides)
+        local agent = agents.get_or_create(agent_name)
+        if agent then
+            return M.run({
+                agent = agent,
+                buf = buf,
+                win = win,
+                line1 = line1,
+                line2 = line2,
+                instruction = text,
+                mode = chosen or mode,
+                options = overrides,
+            })
+        end
+    end
+    if instruction and instruction ~= "" then
+        return run(prompt.parse_prefix(instruction, mode or "auto"))
+    end
+    local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
+    local lines = line1 == line2 and tostring(line1) or ("%d-%d"):format(line1, line2)
+    prompt.open({
+        title = name ~= "" and ("%s:%s"):format(name, lines) or ("lines " .. lines),
+        agent = agent_name,
+        -- Read lazily: no session exists yet, so these are what the agent
+        -- reported the last time it ran (nothing if it hasn't).
+        commands = function()
+            local agent = agents.get(agent_name)
+            return agent and agent:get_commands() or {}
+        end,
+        options = function()
+            return M.request_options(agents.get(agent_name))
+        end,
+        mode = mode or "auto",
+        anchor = { win = win, first = line1 - 1, last = line2 - 1 },
+        on_submit = run,
+    })
+end
+
+---Set the default of a session option for new requests (`inline.options`),
+---picking whichever of the option and its value isn't given.
+---@param key? string Option id or category (`model`, `effort`, `mode`, ...)
+---@param value? string
+function M.choose_option(key, value)
+    local agents = require("conduit.agents")
+    local options = require("conduit.options")
+    local agent = agents.get_or_create(agents.inline_name())
+    if not agent then
+        return
+    end
+    local list = M.request_options(agent)
+    if #list == 0 then
+        return vim.notify(
+            "[conduit] make a request first: the agent lists its options per session",
+            vim.log.levels.INFO
+        )
+    end
+    ---@param option conduit.Option
+    ---@param v string
+    local function set(option, v)
+        local err = require("conduit.sandbox").check_option(option, v)
+        if err then
+            return vim.notify("[conduit] " .. err, vim.log.levels.WARN)
+        end
+        config.options.inline.options[option.id] = v
+        vim.notify(("[conduit] %s = %s for new requests"):format(option.name or option.id, v), vim.log.levels.INFO)
+    end
+    if key and value then
+        local option = options.find(list, key)
+        if not option then
+            return vim.notify(("[conduit] %s has no %q option"):format(agent.name, key), vim.log.levels.WARN)
+        end
+        return set(option, value)
+    end
+    options.pick(list, key, set)
 end
 
 local flash_ns = vim.api.nvim_create_namespace("conduit.inline.flash")

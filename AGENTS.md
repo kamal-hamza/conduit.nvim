@@ -43,9 +43,12 @@ CI, but changes must not introduce EmmyLua diagnostics (see the guidelines).
 plugin/conduit.lua      :Conduit command, filetype → markdown parser registration,
                         last-buffer tracking. Keep it cheap: no requires at load.
 lua/conduit/
-  init.lua              Public API (setup, inline, ask, edit, answer, sidebar, history,
-                        review/accept/reject, option, sandbox_info, cancel, stop)
+  init.lua              Public API only (setup, inline, ask, edit, answer, sidebar, history,
+                        review/accept/reject, option, sandbox_info, cancel, stop): each
+                        function is a one-line hand-off to the module that owns the work
   config.lua            Defaults and setup()
+  agents.lua            Agent registry: one conduit.Agent per configured name, created on
+                        first use (get, get_or_create, inline_name, stop_all)
   rpc.lua               JSON-RPC transport over vim.system stdio
   agent.lua             ACP client: initialize, auth, sessions, prompts, options, and
                         agent→client requests (fs/*, terminal/*, request_permission),
@@ -63,7 +66,7 @@ lua/conduit/
                         mentions.attach also wires up / commands
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
   blink.lua             blink.cmp source for @ mentions and / commands
-  inline.lua            Inline requests (the only entry point): auto/edit/ask routing,
+  inline.lua            Inline requests (the only entry point): the prompt, auto/edit/ask routing,
                         edits applied in place, answers to the sidebar, follow-ups,
                         continuing a history entry
   history.lua           Per-project history (JSONL): answers, edits, changes, tools and
@@ -174,6 +177,10 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
 - **ACP packages.** `@zed-industries/*` adapters are deprecated in favour of
   `@agentclientprotocol/*`. The old ones expose stale models and no
   `configOptions`.
+- **Keep `init.lua` thin.** Logic goes in the module that owns it; `init.lua`
+  only forwards. Internal modules don't call `init.lua`'s functions: use
+  `conduit.agents` for agents and the owning module for everything else, or
+  `init.lua` and its callees end up requiring each other.
 - **Large refactors.** When removing or moving functions in `init.lua`, check
   that every `:Conduit` subcommand still resolves; there's a test for it, so
   keep it up to date when adding subcommands.
