@@ -83,7 +83,7 @@ function M.extract(text)
 end
 
 ---@return integer? first, integer? last 0-based rows of the range
-function Job:_range()
+function Job:_selection_rows()
     if not vim.api.nvim_buf_is_valid(self.buf) then
         return nil, nil
     end
@@ -109,7 +109,7 @@ function Job:_render_status()
     if sidebar.source.job == self then
         sidebar.status()
     end
-    local first = self:_range()
+    local first = self:_selection_rows()
     if self.cleaned or not first then
         return
     end
@@ -296,7 +296,7 @@ function Job:_turn_done(err)
     end
 
     -- Edit (or nothing at all): apply and finish.
-    local first, last = self:_range()
+    local first, last = self:_selection_rows()
     self:_cleanup()
     local review = require("conduit.review")
     local history = require("conduit.history")
@@ -370,7 +370,7 @@ end
 ---Replace the range with the last code block of the answer.
 function Job:apply_code()
     local code = require("conduit.ui.sidebar").last_code_block(self:_display())
-    local first, last = self:_range()
+    local first, last = self:_selection_rows()
     if self.cleaned then
         return vim.notify("[conduit] that request is over", vim.log.levels.WARN)
     elseif not code then
@@ -410,7 +410,7 @@ function Job:follow_up(question)
         return send(question)
     end
     local anchor ---@type conduit.PromptAnchor?
-    local win, first, last = self:_code_win(), self:_range()
+    local win, first, last = self:_code_win(), self:_selection_rows()
     if win and first and last and vim.api.nvim_get_current_win() == win then
         anchor = { win = win, first = first, last = last }
     end
@@ -752,7 +752,7 @@ function M.reveal(job, win)
     if vim.api.nvim_win_get_buf(win) ~= job.buf then
         vim.api.nvim_win_set_buf(win, job.buf)
     end
-    local first = job:_range()
+    local first = job:_selection_rows()
     if first then
         vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
     end

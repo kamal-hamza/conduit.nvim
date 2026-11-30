@@ -1,11 +1,3 @@
---- conduit.nvim: an ACP agent in Neovim, used inline. Select lines, say what you
---- want: edits land in the file (as hunks to review), explanations open in the
---- sidebar. Everything is kept in the history, and the sandbox decides what the
---- agent may touch and run.
----
---- This is the public API, and only that: each function hands off to the module
---- that owns the work. Modules are required on use, so loading this is cheap.
-
 ---@class conduit.Api
 local M = {}
 

@@ -162,7 +162,7 @@ end
 ---@return table
 local function base(job)
     local status = job.session_id and require("conduit.ui.status").of(job.agent, job.session_id) or nil
-    local first, last = job:_range()
+    local first, last = job:_selection_rows()
     local name = vim.api.nvim_buf_is_valid(job.buf) and vim.api.nvim_buf_get_name(job.buf) or ""
     local request = job.history[1]
     return {
