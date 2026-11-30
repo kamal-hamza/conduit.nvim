@@ -313,11 +313,9 @@ function Agent:set_option(sid, id, value, cb)
     if not option then
         return cb(("unknown option %q"):format(id))
     end
-    if option.category == "mode" or option.legacy == "mode" or option.id == "mode" then
-        local cfg = require("conduit.config").options.sandbox
-        if sandbox.enabled() and not cfg.bypass and sandbox.is_bypass(value) then
-            return cb(("mode %q skips every permission check; set sandbox.bypass = true to allow it"):format(value))
-        end
+    local refused = sandbox.check_option(option, value)
+    if refused then
+        return cb(refused)
     end
     local method, params
     if option.legacy == "mode" then

@@ -551,6 +551,44 @@ function M.markdown(entry)
     return table.concat(parts, "\n\n")
 end
 
+---@alias conduit.HistoryScope "buffer"|"project"
+
+---Whether `entry` belongs in `scope`: everything for "project", only `file`'s
+---entries for "buffer".
+---@param entry conduit.HistoryEntry
+---@param scope conduit.HistoryScope
+---@param file? string
+---@return boolean
+function M.in_scope(entry, scope, file)
+    return scope == "project" or entry.file == file
+end
+
+---The scope to open on when none is asked for: `file`'s entries when it has
+---any, else the whole project.
+---@param entries conduit.HistoryEntry[]
+---@param file? string
+---@return conduit.HistoryScope
+function M.default_scope(entries, file)
+    for _, e in ipairs(entries) do
+        if e.file == file then
+            return "buffer"
+        end
+    end
+    return "project"
+end
+
+---The entries in `scope` (default: `default_scope`).
+---@param entries conduit.HistoryEntry[]
+---@param file? string
+---@param scope? conduit.HistoryScope
+---@return conduit.HistoryEntry[]
+function M.scoped(entries, file, scope)
+    scope = scope or M.default_scope(entries, file)
+    return vim.tbl_filter(function(e)
+        return M.in_scope(e, scope, file)
+    end, entries)
+end
+
 ---Send entries to the quickfix list.
 ---@param entries conduit.HistoryEntry[]
 function M.to_qf(entries)

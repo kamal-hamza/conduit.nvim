@@ -26,7 +26,7 @@ function M.check()
         end
     end
 
-    local agents = package.loaded["conduit"] and require("conduit").agents or {}
+    local agents = package.loaded["conduit.agents"] and require("conduit.agents").all or {}
 
     vim.health.start("conduit.nvim: MCP servers")
     local mcp = require("conduit.mcp")
@@ -94,7 +94,7 @@ function M.check()
     if not sandbox.enabled() then
         vim.health.warn("The sandbox is off (`sandbox.enabled`): agents may touch any file and run any command")
     else
-        for _, line in ipairs(require("conduit").sandbox_info()) do
+        for _, line in ipairs(require("conduit.sandbox").describe()) do
             vim.health.info(line)
         end
         if scfg.isolation.enabled then

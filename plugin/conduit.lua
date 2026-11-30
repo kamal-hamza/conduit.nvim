@@ -119,9 +119,8 @@ local takes_value = { model = "model", effort = "effort", mode = "mode" }
 ---@param key? string
 ---@return string[]
 local function inline_options(key)
-    local conduit = package.loaded["conduit"] and require("conduit")
-    local config = require("conduit.config").options
-    local agent = conduit and conduit.agents[config.inline.agent or config.default_agent]
+    local agents = package.loaded["conduit.agents"] and require("conduit.agents")
+    local agent = agents and agents.get(agents.inline_name())
     if not agent then
         return {}
     end

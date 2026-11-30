@@ -1,3 +1,4 @@
+local agents = require("conduit.agents")
 local conduit = require("conduit")
 
 conduit.setup({
@@ -60,7 +61,7 @@ end
 ---@return conduit.test.Session
 local function session(name)
     return setmetatable({
-        agent = assert(conduit.agent(name)),
+        agent = assert(agents.get_or_create(name)),
         text = "",
         tools = {},
         terminals = {},
@@ -254,7 +255,7 @@ local ALL_CAPS = "--threads=load,list,resume,close,delete,fork,title"
 local function extra_agent(name, ...)
     local config = require("conduit.config").options
     config.agents[name] = { cmd = vim.v.progpath, args = { "-l", "tests/mock_agent.lua", ... } }
-    local agent = assert(conduit.agent(name))
+    local agent = assert(agents.get_or_create(name))
     local started
     agent:start(function(err)
         assert(not err, err)
@@ -268,10 +269,10 @@ end
 
 ---@param name string
 local function drop_agent(name)
-    local agent = conduit.agents[name] ---@type conduit.Agent?
+    local agent = agents.all[name] ---@type conduit.Agent?
     if agent then
         agent:stop()
-        conduit.agents[name] = nil
+        agents.all[name] = nil
     end
     require("conduit.config").options.agents[name] = nil
 end
@@ -953,7 +954,7 @@ end)
 test("mcp: inline requests only get servers with inline.mcp_servers", function()
     local config = require("conduit.config").options
     config.mcp_servers = { tool = { command = "sh" } }
-    local agent = assert(conduit.agent("mock"))
+    local agent = assert(agents.get_or_create("mock"))
     local request = agent._request --[[@as fun(self: conduit.Agent, method: string, params: table, cb: fun(err: table?, result: any))]]
     local sent = {}
     ---@param self conduit.Agent
@@ -1144,7 +1145,7 @@ end)
 test("inline: request options reach the inline session", function()
     local buf = inline_buf()
     local job = require("conduit.inline").run({
-        agent = assert(conduit.agent()),
+        agent = assert(agents.get_or_create()),
         buf = buf,
         line1 = 2,
         line2 = 3,
@@ -1847,7 +1848,7 @@ test("sandbox: paths outside the roots are refused or asked about", function()
     config.sandbox.outside = "deny"
 
     -- fs/* requests outside the roots fail without touching the file.
-    local agent = assert(conduit.agent())
+    local agent = assert(agents.get_or_create())
     local got ---@type table?
     agent:_on_request("fs/read_text_file", { path = "/etc/hosts" }, function(err)
         got = err
@@ -1927,7 +1928,7 @@ test("sandbox: terminal commands are refused, asked about or run by the policy",
 end)
 
 test("sandbox: sessions route the agent's own commands back through the policy", function()
-    local agent = assert(conduit.agent())
+    local agent = assert(agents.get_or_create())
     local config = require("conduit.config").options
     ---@return table
     local function meta()
@@ -2211,13 +2212,14 @@ end)
 
 test("api: every :Conduit subcommand resolves", function()
     local fns = { "inline", "ask", "edit", "answer", "sidebar", "history", "review", "accept", "reject" }
-    vim.list_extend(fns, { "option", "sandbox_info", "cancel", "stop", "agent", "setup" })
+    vim.list_extend(fns, { "option", "sandbox_info", "cancel", "stop", "setup" })
     for _, fn in ipairs(fns) do
         assert(type(conduit[fn]) == "function", "missing conduit." .. fn)
     end
     for _, gone in ipairs({ "new", "open", "toggle", "threads", "add_range", "commands", "statusline" }) do
         assert(conduit[gone] == nil, "the chat API is gone: conduit." .. gone)
     end
+    assert(rawget(conduit, "agent") == nil and rawget(conduit, "agents") == nil, "agents live in conduit.agents")
     local complete = vim.fn.getcompletion("Conduit ", "cmdline")
     local subs = { "inline", "ask", "edit", "answer", "sidebar", "history", "review", "accept", "reject" }
     vim.list_extend(subs, { "model", "effort", "mode", "option", "sandbox", "cancel", "stop", "log" })
@@ -2230,6 +2232,110 @@ test("api: every :Conduit subcommand resolves", function()
     end
     local info = table.concat(conduit.sandbox_info(), "\n")
     assert(info:find("roots: ", 1, true) and info:find("bypass mode: blocked", 1, true), info)
+end)
+
+---Run `fn` with vim.notify captured; returns the messages.
+---@param fn fun()
+---@return string[]
+local function notified(fn)
+    local messages, notify = {}, vim.notify ---@type string[], fun(...)
+    vim.notify = function(msg) ---@diagnostic disable-line: duplicate-set-field
+        table.insert(messages, msg)
+    end
+    local ok, err = pcall(fn)
+    vim.notify = notify
+    assert(ok, err)
+    return messages
+end
+
+test("agents: get only finds, get_or_create creates once", function()
+    local config = require("conduit.config").options
+    assert(agents.inline_name() == config.default_agent)
+    config.agents.lazy = config.agents.mock
+    assert(agents.get("lazy") == nil, "get doesn't create")
+    local agent = assert(agents.get_or_create("lazy"))
+    assert(agents.get("lazy") == agent and agents.get_or_create("lazy") == agent, "created once")
+    drop_agent("lazy")
+    local messages = notified(function()
+        assert(agents.get_or_create("nope") == nil)
+    end)
+    assert((messages[1] or ""):find('unknown agent "nope"', 1, true), vim.inspect(messages))
+    config.inline.agent = "other"
+    assert(agents.inline_name() == "other")
+    config.inline.agent = nil
+end)
+
+test("api: option sets defaults for new requests, but not bypass modes", function()
+    local config = require("conduit.config").options
+    local agent = assert(agents.get_or_create(agents.inline_name()))
+    local saved = agent.last_options
+    agent.last_options = {
+        {
+            id = "model",
+            name = "Model",
+            current = "fast",
+            choices = { { value = "fast", name = "Fast" }, { value = "smart", name = "Smart" } },
+        },
+        {
+            id = "permission",
+            name = "Mode",
+            category = "mode",
+            current = "ask",
+            choices = { { value = "ask", name = "Ask" }, { value = "bypassPermissions", name = "Bypass" } },
+        },
+    }
+    local messages = notified(function()
+        conduit.option("model", "smart")
+        conduit.option("mode", "bypassPermissions")
+        conduit.option("nope", "x")
+    end)
+    assert(config.inline.options.model == "smart", vim.inspect(config.inline.options))
+    assert(config.inline.options.permission == nil, "bypass mode is refused")
+    assert((messages[2] or ""):find("sandbox.bypass", 1, true), vim.inspect(messages))
+    assert((messages[3] or ""):find('no "nope" option', 1, true), vim.inspect(messages))
+
+    -- Without a value, the value is picked.
+    local select = vim.ui.select
+    vim.ui.select = function(items, _, cb) ---@diagnostic disable-line: duplicate-set-field
+        cb(items[1])
+    end
+    notified(function()
+        conduit.option("model")
+    end)
+    vim.ui.select = select
+    assert(rawget(config.inline.options, "model") == "fast")
+
+    config.inline.options.model = nil
+    agent.last_options = saved
+end)
+
+test("history: scoped to the buffer's entries, else the project's", function()
+    local history = require("conduit.history")
+    ---@param file string
+    ---@return conduit.HistoryEntry
+    local function entry(file)
+        return { id = file, time = 0, kind = "answer", file = file, line1 = 1, line2 = 1, prompt = "" }
+    end
+    local entries = { entry("/a"), entry("/b"), entry("/a") }
+    assert(history.default_scope(entries, "/a") == "buffer")
+    assert(history.default_scope(entries, "/c") == "project")
+    assert(#history.scoped(entries, "/a") == 2)
+    assert(#history.scoped(entries, "/c") == 3, "no entries for the buffer: everything")
+    assert(#history.scoped(entries, "/a", "project") == 3)
+    assert(#history.scoped(entries, "/c", "buffer") == 0)
+end)
+
+test("api: accept and reject without changes in the buffer say so", function()
+    vim.cmd.enew()
+    local messages = notified(function()
+        conduit.accept()
+        conduit.reject()
+        conduit.review()
+    end)
+    assert(#messages == 3, vim.inspect(messages))
+    assert((messages[1] or ""):find("no agent changes to review in this buffer", 1, true), vim.inspect(messages))
+    assert((messages[3] or ""):find("no agent changes to review", 1, true), vim.inspect(messages))
+    vim.cmd("bwipeout!")
 end)
 
 test("agent: requests after the agent exits fail cleanly", function()
