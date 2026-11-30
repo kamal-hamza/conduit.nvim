@@ -38,7 +38,7 @@ end
 
 ---Tell every listener the status changed. Coalesced into one notification per
 ---event-loop tick, so a burst of updates redraws once.
-function M.emit()
+function M.emit_change()
     if scheduled then
         return
     end
@@ -77,7 +77,7 @@ end
 ---@param sid? string
 ---@param state? string Overrides the state ("working", "loading", ...)
 ---@return conduit.StatusInfo
-function M.of(agent, sid, state)
+function M.session_status(agent, sid, state)
     local options = require("conduit.options")
     local opts = sid and agent:get_options(sid) or {}
     local info = {
@@ -86,9 +86,9 @@ function M.of(agent, sid, state)
         options = opts,
     } ---@type conduit.StatusInfo
     for field, key in pairs({ model = "model", effort = "thought_level", mode = "mode" }) do
-        local option = options.find(opts, key)
+        local option = options.find_option(opts, key)
         if option then
-            info[field] = options.current_name(option)
+            info[field] = options.current_choice_name(option)
         end
     end
     local usage = sid and agent.usage and agent.usage[sid]

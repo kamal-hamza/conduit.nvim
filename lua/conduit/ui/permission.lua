@@ -60,9 +60,9 @@ end
 
 ---@param call table
 ---@return string[]
-local function paths(call)
+local function call_paths(call)
     local out, seen = {}, {} ---@type string[], table<string, boolean>
-    local function add(path, line)
+    local function add_path(path, line)
         if type(path) ~= "string" or path == "" then
             return
         end
@@ -76,13 +76,13 @@ local function paths(call)
         end
     end
     for _, loc in ipairs(type(call.locations) == "table" and call.locations or {}) do
-        add(loc.path, loc.line)
+        add_path(loc.path, loc.line)
     end
     if #out == 0 then
         -- No locations: edits still name their file in a diff.
         for _, item in ipairs(type(call.content) == "table" and call.content or {}) do
             if type(item) == "table" and item.type == "diff" then
-                add(item.path)
+                add_path(item.path)
             end
         end
     end
@@ -94,13 +94,13 @@ end
 ---send just the id.
 ---@param call table
 ---@return conduit.PermissionInfo
-function M.describe(call)
+function M.describe_tool_call(call)
     local kind = type(call.kind) == "string" and call.kind or nil
     local title = type(call.title) == "string" and vim.trim(call.title:match("^%s*([^\n]*)") or "") or ""
     if title == "" then
         title = KIND_TITLES[kind] or "run a tool"
     end
-    return { title = title, kind = kind, command = command_lines(call.rawInput), paths = paths(call) }
+    return { title = title, kind = kind, command = command_lines(call.rawInput), paths = call_paths(call) }
 end
 
 ---The prompt text: a header line, then the kind, paths and command.
@@ -108,7 +108,7 @@ end
 ---@param info conduit.PermissionInfo
 ---@param reason? string Why the sandbox didn't decide on its own
 ---@return string
-function M.format(agent_name, info, reason)
+function M.format_prompt(agent_name, info, reason)
     local lines = { ("%s wants to %s"):format(agent_name, info.title) }
     if info.kind then
         table.insert(lines, "kind: " .. info.kind)
@@ -133,7 +133,7 @@ end
 ---@param reason? string Why the sandbox is asking
 function M.ask(agent_name, call, params, respond, reason)
     vim.ui.select(params.options or {}, {
-        prompt = M.format(agent_name, M.describe(call), reason),
+        prompt = M.format_prompt(agent_name, M.describe_tool_call(call), reason),
         format_item = function(option)
             return option.name
         end,
@@ -150,7 +150,7 @@ end
 ---@param known table?
 ---@param call table?
 ---@return table
-function M.merge(known, call)
+function M.merge_tool_call(known, call)
     local merged = vim.tbl_extend("force", known or {}, call or {})
     -- Bookkeeping, not part of the tool call.
     merged.decision, merged.reason = nil, nil

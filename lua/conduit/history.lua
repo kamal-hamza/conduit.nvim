@@ -63,23 +63,23 @@ local MAX_SNAPSHOT = 256 * 1024
 local counter = 0
 
 ---@return boolean
-local function enabled()
+local function is_enabled()
     return config.options.history.enabled
 end
 
 ---The history file for the current project (one per working directory).
 ---@return string
-function M.path()
+function M.file_path()
     local cwd = vim.fn.getcwd()
     return ("%s/%s.jsonl"):format(M.dir, (cwd:gsub("[^%w%-_.]", "%%")))
 end
 
 ---@param record table
-local function append(record)
-    if not enabled() then
+local function append_record(record)
+    if not is_enabled() then
         return
     end
-    local path = M.path()
+    local path = M.file_path()
     vim.fn.mkdir(vim.fs.dirname(path), "p")
     local ok, err = pcall(vim.fn.writefile, { vim.json.encode(record) }, path, "a")
     if not ok then
@@ -96,7 +96,7 @@ end
 ---All entries of this project, newest first, patches applied, removed ones dropped.
 ---@return conduit.HistoryEntry[]
 function M.load()
-    local path = M.path()
+    local path = M.file_path()
     if vim.fn.filereadable(path) == 0 then
         return {}
     end
@@ -144,13 +144,13 @@ function M._compact(entries, max)
     for i = math.min(#entries, max), 1, -1 do
         table.insert(keep, vim.json.encode(entries[i]))
     end
-    pcall(vim.fn.writefile, keep, M.path())
+    pcall(vim.fn.writefile, keep, M.file_path())
 end
 
 ---The entry with `id`, if it's still in the history.
 ---@param id string
 ---@return conduit.HistoryEntry?
-function M.get(id)
+function M.find_entry(id)
     for _, entry in ipairs(M.load()) do
         if entry.id == id then
             return entry
@@ -160,9 +160,9 @@ end
 
 ---@param job conduit.InlineJob
 ---@return table
-local function base(job)
-    local status = job.session_id and require("conduit.ui.status").of(job.agent, job.session_id) or nil
-    local first, last = job:_range()
+local function common_entry_fields(job)
+    local status = job.session_id and require("conduit.ui.status").session_status(job.agent, job.session_id) or nil
+    local first, last = job:_selection_rows()
     local name = vim.api.nvim_buf_is_valid(job.buf) and vim.api.nvim_buf_get_name(job.buf) or ""
     local request = job.history[1]
     return {
@@ -181,7 +181,7 @@ end
 ---What the job did besides replying: its tool calls and terminal commands.
 ---@param job conduit.InlineJob
 ---@return { tools?: conduit.HistoryTool[], commands?: conduit.HistoryCommand[] }
-local function activity(job)
+local function job_activity(job)
     local tools = {} ---@type conduit.HistoryTool[]
     for _, id in ipairs(job.tool_order) do
         local t = job.tools[id] or {}
@@ -202,7 +202,7 @@ local function activity(job)
             decision = term.decision,
             isolated = term.isolated,
             refused = term.refused,
-            exit = term.exit and (term:exit_text() or "ok") or nil,
+            exit = term.exit and (term:exit_description() or "ok") or nil,
         })
     end
     return { tools = #tools > 0 and tools or nil, commands = #commands > 0 and commands or nil }
@@ -211,10 +211,10 @@ end
 ---Remember an answer, or update it after a follow-up.
 ---@param job conduit.InlineJob
 function M.record_answer(job)
-    local act = activity(job)
-    local text = job:_display()
+    local act = job_activity(job)
+    local text = job:_conversation_text()
     if job.history_id then
-        return append({
+        return append_record({
             id = job.history_id,
             text = text,
             turns = job.history,
@@ -222,11 +222,11 @@ function M.record_answer(job)
             commands = act.commands,
         })
     end
-    local entry = base(job)
+    local entry = common_entry_fields(job)
     entry.kind, entry.text, entry.turns = "answer", text, job.history
     entry.tools, entry.commands = act.tools, act.commands
     job.history_id = entry.id
-    append(entry)
+    append_record(entry)
 end
 
 ---Remember an applied inline edit.
@@ -236,19 +236,19 @@ end
 ---@param new string[]
 ---@param pending boolean The edit waits for review
 function M.record_edit(job, first, old, new, pending)
-    local entry = base(job)
-    local act = activity(job)
+    local entry = common_entry_fields(job)
+    local act = job_activity(job)
     entry.kind, entry.old, entry.new = "edit", old, new
     entry.line1, entry.line2 = first + 1, first + math.max(1, #new)
     entry.outcome = pending and "pending" or "applied"
     entry.tools, entry.commands = act.tools, act.commands
     job.history_id = entry.id
-    append(entry)
+    append_record(entry)
 end
 
 ---@param path string
 ---@return string?
-local function read_text(path)
+local function read_file_text(path)
     local stat = vim.uv.fs_stat(path)
     if not stat or stat.size > MAX_SNAPSHOT then
         return nil
@@ -271,7 +271,7 @@ local function current_text(path)
         local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
         return vim.bo[buf].eol and text .. "\n" or text
     end
-    return read_text(path)
+    return read_file_text(path)
 end
 
 ---@class conduit.ChangeRecord
@@ -293,7 +293,7 @@ function M.record_change(change)
         before = nil
     end
     local line = tonumber(change.diff:match("@@ %-%d+,?%d* %+(%d+)")) or 1
-    append({
+    append_record({
         id = id,
         time = os.time(),
         kind = "change",
@@ -316,18 +316,18 @@ end
 ---@param id string
 ---@param fields table
 ---@param file? string The change's file, when `fields.diff` is set
-function M.patch(id, fields, file)
+function M.patch_entry(id, fields, file)
     if fields.diff and file then
         fields.after = current_text(file)
     end
-    append(vim.tbl_extend("force", fields, { id = id }))
+    append_record(vim.tbl_extend("force", fields, { id = id }))
 end
 
 ---Record what became of a job's entry (an answer's code applied, ...).
 ---@param job conduit.InlineJob
 ---@param outcome "applied"|"rejected"|"pending"|"reverted"
 ---@param edit? { first: integer, old: string[], new: string[] } The lines an applied answer replaced
-function M.outcome(job, outcome, edit)
+function M.record_outcome(job, outcome, edit)
     if not job.history_id then
         return
     end
@@ -336,24 +336,24 @@ function M.outcome(job, outcome, edit)
         patch.old, patch.new = edit.old, edit.new
         patch.line1, patch.line2 = edit.first + 1, edit.first + math.max(1, #edit.new)
     end
-    append(patch)
+    append_record(patch)
 end
 
 ---@param id string
 ---@param outcome "applied"|"accepted"|"rejected"|"partial"|"pending"|"reverted"
-function M.set_outcome(id, outcome)
-    append({ id = id, outcome = outcome })
+function M.set_entry_outcome(id, outcome)
+    append_record({ id = id, outcome = outcome })
 end
 
 ---@param id string
-function M.delete(id)
-    append({ id = id, removed = true })
+function M.delete_entry(id)
+    append_record({ id = id, removed = true })
 end
 
 ---The buffer of `entry`'s file, loaded.
 ---@param entry conduit.HistoryEntry
 ---@return integer?
-function M.entry_buf(entry)
+function M.load_entry_buf(entry)
     if entry.file == "" or (vim.fn.filereadable(entry.file) == 0 and vim.fn.bufexists(entry.file) == 0) then
         return nil
     end
@@ -365,8 +365,8 @@ end
 ---Open `entry`'s file at its range in `win` (default: the current window).
 ---@param entry conduit.HistoryEntry
 ---@param win? integer
-function M.jump(entry, win)
-    local buf = M.entry_buf(entry)
+function M.jump_to_entry(entry, win)
+    local buf = M.load_entry_buf(entry)
     if not buf then
         return vim.notify("[conduit] that entry's file is gone", vim.log.levels.WARN)
     end
@@ -379,7 +379,7 @@ end
 ---@param path string
 ---@param text string
 ---@return boolean ok
-local function write_text(path, text)
+local function write_file_text(path, text)
     local fs = require("conduit.fs")
     local buf = fs.find_buf(path)
     if buf then
@@ -416,7 +416,7 @@ local function revert_change(entry)
             vim.notify("[conduit] the file exists again; not reverting", vim.log.levels.WARN)
             return false
         end
-        return write_text(entry.file, entry.before)
+        return write_file_text(entry.file, entry.before)
     end
     if entry.after == nil or (not entry.created and entry.before == nil) then
         vim.notify("[conduit] the file was too large to keep; revert it with git", vim.log.levels.WARN)
@@ -434,13 +434,13 @@ local function revert_change(entry)
         end
         return true
     end
-    return write_text(entry.file, assert(entry.before))
+    return write_file_text(entry.file, assert(entry.before))
 end
 
 ---Undo an edit or change, if the file still holds what it wrote.
 ---@param entry conduit.HistoryEntry
 ---@return boolean reverted
-function M.revert(entry)
+function M.revert_entry(entry)
     if entry.outcome == "reverted" then
         vim.notify("[conduit] already reverted", vim.log.levels.INFO)
         return false
@@ -450,12 +450,12 @@ function M.revert(entry)
         end
         -- A change still under review is done with.
         local review = require("conduit.review")
-        local file = review.files[require("conduit.fs").canonical(entry.file)] ---@type conduit.ReviewFile?
+        local file = review.files[require("conduit.fs").canonical_path(entry.file)] ---@type conduit.ReviewFile?
         if file then
-            review.refresh(entry.file)
+            review.refresh_file(entry.file)
         end
     elseif entry.old then
-        local buf = M.entry_buf(entry)
+        local buf = M.load_entry_buf(entry)
         local new, old = entry.new or {}, entry.old or {}
         if not buf then
             return false
@@ -471,7 +471,7 @@ function M.revert(entry)
         vim.notify("[conduit] only edits and changes can be reverted", vim.log.levels.WARN)
         return false
     end
-    M.set_outcome(entry.id, "reverted")
+    M.set_entry_outcome(entry.id, "reverted")
     entry.outcome = "reverted"
     return true
 end
@@ -479,7 +479,7 @@ end
 ---Where an entry applies, for lists.
 ---@param entry conduit.HistoryEntry
 ---@return string
-function M.where(entry)
+function M.location_label(entry)
     local name = entry.file ~= "" and vim.fn.fnamemodify(entry.file, ":~:.") or "[No Name]"
     if entry.kind == "change" then
         return name
@@ -519,10 +519,12 @@ end
 ---The entry as markdown, for the sidebar and previews.
 ---@param entry conduit.HistoryEntry
 ---@return string
-function M.markdown(entry)
+function M.entry_markdown(entry)
     local prompt = (entry.prompt:gsub("\n.*", ""))
-    local parts =
-        { prompt ~= "" and ("**%s** · %s"):format(prompt, M.where(entry)) or ("**%s**"):format(M.where(entry)) }
+    local parts = {
+        prompt ~= "" and ("**%s** · %s"):format(prompt, M.location_label(entry))
+            or ("**%s**"):format(M.location_label(entry)),
+    }
     if entry.outcome and entry.outcome ~= "pending" then
         table.insert(parts, "_" .. entry.outcome .. "_")
     end
@@ -582,7 +584,7 @@ end
 ---@param file? string
 ---@param scope? conduit.HistoryScope
 ---@return conduit.HistoryEntry[]
-function M.scoped(entries, file, scope)
+function M.entries_in_scope(entries, file, scope)
     scope = scope or M.default_scope(entries, file)
     return vim.tbl_filter(function(e)
         return M.in_scope(e, scope, file)
@@ -591,7 +593,7 @@ end
 
 ---Send entries to the quickfix list.
 ---@param entries conduit.HistoryEntry[]
-function M.to_qf(entries)
+function M.open_qf(entries)
     local items = {}
     for _, e in ipairs(entries) do
         table.insert(items, {

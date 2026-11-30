@@ -90,7 +90,7 @@ function M.glyph(name)
     return GLYPHS.unicode[name] or ""
 end
 
-local function apply()
+local function apply_highlights()
     for name, spec in pairs(GROUPS) do
         vim.api.nvim_set_hl(0, name, vim.tbl_extend("force", spec, { default = true }))
     end
@@ -105,10 +105,10 @@ function M.setup()
         return
     end
     did_setup = true
-    apply()
+    apply_highlights()
     vim.api.nvim_create_autocmd("ColorScheme", {
         group = vim.api.nvim_create_augroup("conduit.hl", { clear = true }),
-        callback = apply,
+        callback = apply_highlights,
     })
 end
 
@@ -139,7 +139,7 @@ end
 ---window, and never wider than the editor.
 ---@param win integer
 ---@return integer
-function M.width(win)
+function M.prompt_width(win)
     local limits = require("conduit.config").options.ui.inline.width
     local avail = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) - 4 or vim.o.columns
     local width = math.max(limits.min, math.min(limits.max, avail))
@@ -151,14 +151,14 @@ end
 ---Title chunk for the agent, with an icon when `ui.icons` is on.
 ---@param name string
 ---@return [string, string]
-function M.agent(name)
+function M.agent_chunk(name)
     return { (" %s%s "):format(M.glyph("agent"), name), "ConduitAgent" }
 end
 
 ---Footer chunks for key hints, e.g. `{ { "<CR>", "send" }, { "q", "close" } }`.
 ---@param hints [string, string][] `{ key, description }` pairs
 ---@return conduit.Chunks
-function M.keys(hints)
+function M.key_hint_chunks(hints)
     local chunks = { { " " } } ---@type conduit.Chunks
     for i, hint in ipairs(hints) do
         if i > 1 then

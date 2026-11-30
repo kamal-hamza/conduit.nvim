@@ -1,5 +1,5 @@
 --- blink.cmp source for `@` mentions and `/` agent commands in conduit prompt
---- buffers. Registered automatically when blink.cmp is loaded; see `mentions.attach`.
+--- buffers. Registered automatically when blink.cmp is loaded; see `mentions.attach_completion`.
 local commands = require("conduit.commands")
 local mentions = require("conduit.mentions")
 
@@ -36,8 +36,8 @@ local function command_items(ctx, start, query)
     local row, col = ctx.cursor[1] - 1, ctx.cursor[2]
     local range = { start = { line = row, character = start }, ["end"] = { line = row, character = col } }
     local items = {}
-    for i, cmd in ipairs(commands.items(ctx.bufnr or vim.api.nvim_get_current_buf(), query)) do
-        local hint = commands.hint(cmd)
+    for i, cmd in ipairs(commands.matching_commands(ctx.bufnr or vim.api.nvim_get_current_buf(), query)) do
+        local hint = commands.input_hint(cmd)
         table.insert(items, {
             label = "/" .. cmd.name,
             labelDetails = hint and { description = hint } or nil,
@@ -56,20 +56,20 @@ end
 ---@param callback fun(response: table)
 function Source.get_completions(_, ctx, callback)
     local row, col = ctx.cursor[1] - 1, ctx.cursor[2]
-    local cmd_start, cmd_query = commands.query(ctx.line:sub(1, col), row)
+    local cmd_start, cmd_query = commands.typed_command(ctx.line:sub(1, col), row)
     if cmd_start and cmd_query then
         local items = command_items(ctx, cmd_start, cmd_query)
         return callback({ is_incomplete_forward = true, is_incomplete_backward = true, items = items })
     end
-    local start, query = mentions.query(ctx.line:sub(1, col))
+    local start, query = mentions.typed_mention(ctx.line:sub(1, col))
     if not start or not query then
         return callback({ is_incomplete_forward = false, is_incomplete_backward = false, items = {} })
     end
     -- Replace everything typed after the `@` (0-based byte columns).
     local range = { start = { line = row, character = start }, ["end"] = { line = row, character = col } }
     local items = {}
-    for i, item in ipairs(mentions.items(query)) do
-        local icon, hl = mentions.icon(item)
+    for i, item in ipairs(mentions.completion_items(query)) do
+        local icon, hl = mentions.item_icon(item)
         table.insert(items, {
             label = item.word,
             kind = kinds[item.kind],
@@ -93,7 +93,7 @@ function Source.resolve(_, item, callback)
     local doc
     if data.kind == "command" then
         local cmd = data.command
-        local hint = commands.hint(cmd)
+        local hint = commands.input_hint(cmd)
         doc = ("**/%s**%s"):format(cmd.name, hint and (" `" .. hint .. "`") or "")
         if type(cmd.description) == "string" and cmd.description ~= "" then
             doc = doc .. "\n\n" .. cmd.description

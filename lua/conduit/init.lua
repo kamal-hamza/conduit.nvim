@@ -64,7 +64,7 @@ function M.history(opts)
     opts = opts or {}
     if opts.qf then
         local history = require("conduit.history")
-        return history.to_qf(history.scoped(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
+        return history.open_qf(history.entries_in_scope(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
     end
     require("conduit.ui.history_float").open({ scope = opts.scope })
 end
@@ -108,7 +108,7 @@ end
 ---@param key? string Option id or category (`model`, `effort`, `mode`, ...)
 ---@param value? string
 function M.option(key, value)
-    require("conduit.inline").choose_option(key, value)
+    require("conduit.inline").set_default_option(key, value)
 end
 
 ---What the sandbox allows, as lines (for `:Conduit sandbox`).
@@ -119,7 +119,7 @@ end
 
 ---Cancel running inline requests.
 function M.cancel()
-    require("conduit.inline").cancel()
+    require("conduit.inline").cancel_all()
 end
 
 ---Stop all agent processes.

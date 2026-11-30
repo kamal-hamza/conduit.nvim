@@ -72,7 +72,7 @@ end
 function History:next(n)
     if #self.filtered > 0 then
         self.cursor = math.max(1, math.min(#self.filtered, self.cursor + (n or 1)))
-        self:changed()
+        self:emit_change()
     end
 end
 
@@ -85,18 +85,18 @@ end
 function History:filter(query)
     self.query = query
     self:_refilter()
-    self:changed()
+    self:emit_change()
 end
 
 function History:toggle_scope()
     self.scope = self.scope == "buffer" and "project" or "buffer"
     self:_refilter()
-    self:changed()
+    self:emit_change()
 end
 
 ---Run action `name` on the selected entry.
 ---@param name "show"|"jump"|"follow_up"|"rerun"|"revert"|"delete"
-function History:run(name)
+function History:run_action(name)
     local entry = self:selected()
     local action = self.actions[name]
     if not entry or not action then
@@ -110,7 +110,7 @@ function History:run(name)
         self:_refilter()
     end
     if name == "delete" or (name == "revert" and result) then
-        self:changed()
+        self:emit_change()
     end
 end
 
