@@ -70,7 +70,7 @@ end
 function Picker:next(n)
     if #self.filtered > 0 then
         self.cursor = (self.cursor - 1 + (n or 1)) % #self.filtered + 1
-        self:changed()
+        self:emit_change()
     end
 end
 
@@ -83,12 +83,12 @@ end
 function Picker:filter(query)
     self.query = query
     self:_refilter()
-    self:changed()
+    self:emit_change()
 end
 
 ---Pick the `n`th visible item directly.
 ---@param n integer
-function Picker:pick(n)
+function Picker:pick_nth(n)
     if self.filtered[n] then
         self.cursor = n
         self:confirm()
@@ -101,7 +101,7 @@ function Picker:confirm()
         return
     end
     self.done = true
-    self:changed()
+    self:emit_change()
     self.on_pick(item)
 end
 
@@ -110,7 +110,7 @@ function Picker:cancel()
         return
     end
     self.done = true
-    self:changed()
+    self:emit_change()
     if self.on_cancel then
         self.on_cancel()
     end

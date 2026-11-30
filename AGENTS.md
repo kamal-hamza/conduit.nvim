@@ -63,7 +63,7 @@ lua/conduit/
                         terminals from tool call _meta
   mcp.lua               mcp_servers config → ACP mcpServers for session/new
   mentions.lua          @ mentions: completion items, ranking, specials, content blocks;
-                        mentions.attach also wires up / commands
+                        mentions.attach_completion also wires up / commands
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
   blink.lua             blink.cmp source for @ mentions and / commands
   inline.lua            Inline requests (the only entry point): the prompt, auto/edit/ask routing,
@@ -104,23 +104,23 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   state lives on the agent (`agent.options[sid]`), not on handlers.
 - Every inline request opens its own session and closes it when the request is
   over (an edit lands, or the sidebar moves on from an answer).
-- `Job:_route()` decides from the first few streamed characters whether the
+- `Job:_detect_reply_kind()` decides from the first few streamed characters whether the
   reply is an edit (`<replace>` + fenced block + `</replace>`) or an answer.
   Edits are applied when the turn ends; answers stream into `ui/sidebar.lua`.
   The sidebar shows one source at a time: a live job or a history entry.
 - Everything agent→client goes through `sandbox.lua` first: `fs/*` paths
   (`_guard_paths`), `terminal/create` (policy, then OS isolation) and
-  `session/request_permission` (`_permission`: the policy picks an
+  `session/request_permission` (`_handle_permission_request`: the policy picks an
   allow_once/reject_once option itself, or passes the request to the handler
   with a reason). Decisions reach the handler through `on_decision`, so the
   history can record them.
 - `review.lua` snapshots files before agent tool calls touch them and turns the
   difference into hunks. When a tool call finishes it records a `change` entry
   in the history; accepting/rejecting patches the entry's outcome. Inline
-  replies are linked to their `edit` entry with `review.link`.
+  replies are linked to their `edit` entry with `review.link_history_entry`.
 - History is append-only JSONL with patches (`{ id, outcome }`), merged on
   load. Never rewrite an entry in place except in `_compact`.
-- Prompts are lists of ACP content blocks. `mentions.blocks()` turns typed
+- Prompts are lists of ACP content blocks. `mentions.prompt_blocks()` turns typed
   text into a text block plus one block per `@` mention.
 - UI is components + headless models. Components are pure `render(props)` →
   spans; surfaces draw them. Interactive state (pickers, help, history list)
@@ -170,7 +170,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   explicitly and re-renders (debounced) after programmatic edits.
 - **blink.cmp** starts a new completion context at non-keyword characters (`/`,
   `.`), which hides the menu when the user has `menu.auto_show = false`.
-  `mentions.attach` re-shows it (deferred) while a mention is being typed.
+  `mentions.attach_completion` re-shows it (deferred) while a mention is being typed.
   Floating prompts must accept blink's menu on `<CR>` before submitting.
 - **Fast-event callbacks.** `vim.system` stdout/exit callbacks run in a luv
   fast context. Everything they do goes through `vim.schedule`.
@@ -216,7 +216,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   undone when it returns, so tests that check focus run mappings in the current
   window (`press_here`), not `press`.
 - **macOS paths go through symlinks** (`/tmp` → `/private/tmp`, `/var` →
-  `/private/var`). Sandbox roots and paths are compared after `fs.canonical`,
+  `/private/var`). Sandbox roots and paths are compared after `fs.canonical_path`,
   and the sandbox-exec profile needs real paths (`fs_realpath`), or writes to
   temp dirs are denied.
 - **Wrapped commands hide missing executables**: `sandbox-exec missing-cmd`

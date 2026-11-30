@@ -31,7 +31,7 @@ local severity_names = { "error", "warning", "info", "hint" }
 ---@param lines string[]
 ---@param max integer
 ---@return string
-local function clip(lines, max)
+local function clip_lines(lines, max)
     if #lines > max then
         local rest = #lines - max
         lines = vim.list_slice(lines, 1, max)
@@ -111,7 +111,7 @@ M.specials = {
                 return "Diagnostics: none."
             end
             table.sort(out)
-            return "Diagnostics:\n" .. clip(out, 300)
+            return "Diagnostics:\n" .. clip_lines(out, 300)
         end,
     },
     quickfix = {
@@ -125,7 +125,7 @@ M.specials = {
             if #out == 0 then
                 return "Quickfix list: empty."
             end
-            return "Quickfix list:\n" .. clip(out, 300)
+            return "Quickfix list:\n" .. clip_lines(out, 300)
         end,
     },
     diff = {
@@ -154,7 +154,7 @@ local cache
 ---(respecting .gitignore) when in a repo, otherwise a bounded directory walk.
 ---@param root string
 ---@return string[] files, string[] dirs
-function M.paths(root)
+function M.project_paths(root)
     if cache and cache.root == root and vim.uv.now() - cache.time < 10000 then
         return cache.files, cache.dirs
     end
@@ -221,9 +221,9 @@ end
 ---@param query string
 ---@param root? string
 ---@return conduit.MentionItem[]
-function M.items(query, root)
+function M.completion_items(query, root)
     root = root or vim.fn.getcwd()
-    local files, dirs = M.paths(root)
+    local files, dirs = M.project_paths(root)
     local buffers = open_buffers(root)
     local q = query:lower()
     local out = {}
@@ -292,7 +292,7 @@ end
 ---1-based byte index of its `@` and the text typed after it.
 ---@param before string
 ---@return integer?, string?
-function M.query(before)
+function M.typed_mention(before)
     local start, _, query = before:find("@(" .. PATH_CHARS .. "*)$")
     if not start or (start > 1 and not before:sub(start - 1, start - 1):match("%s")) then
         return nil
@@ -302,7 +302,7 @@ end
 
 ---@param item conduit.MentionItem
 ---@return string icon, string? hl
-function M.icon(item)
+function M.item_icon(item)
     if item.kind == "special" then
         return "", "Special"
     elseif item.kind == "dir" then
@@ -354,23 +354,23 @@ end
 ---Whether the text before the cursor is a `/command` or `@mention` being typed.
 ---@param buf integer
 ---@return boolean
-local function completing(buf)
+local function is_completing(buf)
     local cursor = vim.api.nvim_win_get_cursor(0)
     local row, col = cursor[1], cursor[2]
     local before = vim.api.nvim_get_current_line():sub(1, col)
-    if commands.query(before, row - 1) then
-        return #commands.list(buf) > 0
+    if commands.typed_command(before, row - 1) then
+        return #commands.available_commands(buf) > 0
     end
-    return M.query(before) ~= nil
+    return M.typed_mention(before) ~= nil
 end
 
 ---Native popup for `/` at the start of the prompt.
 ---@param buf integer
 ---@return boolean handled
-local function native_commands(buf)
+local function open_native_command_menu(buf)
     local cursor = vim.api.nvim_win_get_cursor(0)
     local row, col = cursor[1], cursor[2]
-    local start, query = commands.query(vim.api.nvim_get_current_line():sub(1, col), row - 1)
+    local start, query = commands.typed_command(vim.api.nvim_get_current_line():sub(1, col), row - 1)
     if not start or not query then
         return false
     end
@@ -379,12 +379,12 @@ local function native_commands(buf)
             word = cmd.name,
             abbr = "/" .. cmd.name,
             kind = "command",
-            menu = commands.hint(cmd),
+            menu = commands.input_hint(cmd),
             info = cmd.description,
             icase = 1,
             equal = 1,
         }
-    end, commands.items(buf, query))
+    end, commands.matching_commands(buf, query))
     if #items > 0 then
         vim.fn.complete(start + 1, items)
     end
@@ -393,17 +393,17 @@ end
 
 ---Native-popup fallback: refresh the menu on every keystroke after `@` or `/`.
 ---@param buf integer
-local function native_trigger(buf)
-    if native_commands(buf) then
+local function attach_native_completion(buf)
+    if open_native_command_menu(buf) then
         return
     end
     local col = vim.fn.col(".") - 1
-    local start, query = M.query(vim.api.nvim_get_current_line():sub(1, col))
+    local start, query = M.typed_mention(vim.api.nvim_get_current_line():sub(1, col))
     if not start or not query then
         return
     end
     local items = vim.tbl_map(function(i)
-        local icon = M.icon(i)
+        local icon = M.item_icon(i)
         return {
             word = i.word,
             abbr = icon .. " " .. i.word,
@@ -412,7 +412,7 @@ local function native_trigger(buf)
             icase = 1,
             equal = 1,
         }
-    end, M.items(query))
+    end, M.completion_items(query))
     vim.fn.complete(start + 1, items)
 end
 
@@ -420,9 +420,9 @@ end
 ---agent's commands when `opts.commands` lists them.
 ---@param buf integer
 ---@param opts? { commands?: fun(): conduit.Command[] }
-function M.attach(buf, opts)
+function M.attach_completion(buf, opts)
     if opts and opts.commands then
-        commands.attach(buf, opts.commands)
+        commands.attach_source(buf, opts.commands)
     end
     if use_blink() then
         register_blink()
@@ -432,7 +432,7 @@ function M.attach(buf, opts)
         vim.api.nvim_create_autocmd("TextChangedI", {
             buffer = buf,
             callback = function()
-                if not completing(buf) then
+                if not is_completing(buf) then
                     return
                 end
                 -- Deferred: blink hides the menu for the new context after this event.
@@ -453,7 +453,7 @@ function M.attach(buf, opts)
     vim.api.nvim_create_autocmd({ "TextChangedI", "TextChangedP" }, {
         buffer = buf,
         callback = function()
-            native_trigger(buf)
+            attach_native_completion(buf)
         end,
     })
 end
@@ -469,7 +469,7 @@ end
 ---@param text string
 ---@param root? string
 ---@return conduit.Mention[]
-function M.parse(text, root)
+function M.parse_mentions(text, root)
     root = root or vim.fn.getcwd()
     local out, seen = {}, {}
     for token in (" " .. text):gmatch("%s@(" .. PATH_CHARS .. "+)") do
@@ -574,7 +574,7 @@ end
 ---@param ctx conduit.MentionCtx
 ---@param warnings string[] Collects reasons images were sent as links
 ---@return table? ContentBlock
-local function block(mention, caps, ctx, warnings)
+local function mention_block(mention, caps, ctx, warnings)
     if mention.special then
         local text = M.specials[mention.special].resolve(ctx)
         return text and { type = "text", text = ("<context name=%q>\n%s\n</context>"):format(mention.special, text) }
@@ -615,7 +615,7 @@ local function block(mention, caps, ctx, warnings)
     if stat and stat.size > M.max_embed_bytes then
         return link
     end
-    local read = require("conduit.fs").read({ path = abs })
+    local read = require("conduit.fs").read_text_file({ path = abs })
     if not read or read.content:find("\0", 1, true) then
         -- Missing or binary.
         return link
@@ -630,16 +630,16 @@ end
 ---@param agent? { info?: table } Only its prompt capabilities are used
 ---@param ctx? { root?: string, buf?: integer }
 ---@return table[]
-function M.blocks(text, agent, ctx)
+function M.prompt_blocks(text, agent, ctx)
     ctx = ctx or {}
     ---@type conduit.MentionCtx
-    local full = { root = ctx.root or vim.fn.getcwd(), buf = ctx.buf or M.last_buf() }
+    local full = { root = ctx.root or vim.fn.getcwd(), buf = ctx.buf or M.last_file_buf() }
     local agent_caps = agent and agent.info and agent.info.agentCapabilities or {}
     local caps = agent_caps.promptCapabilities or {}
     local blocks = { { type = "text", text = text } }
     local warnings = {} ---@type string[]
-    for _, mention in ipairs(M.parse(text, full.root)) do
-        local b = block(mention, caps, full, warnings)
+    for _, mention in ipairs(M.parse_mentions(text, full.root)) do
+        local b = mention_block(mention, caps, full, warnings)
         if b then
             table.insert(blocks, b)
         end
@@ -652,7 +652,7 @@ end
 
 ---The last regular buffer the user was in (tracked by plugin/conduit.lua).
 ---@return integer?
-function M.last_buf()
+function M.last_file_buf()
     local buf = vim.g.conduit_last_buf
     if buf and vim.api.nvim_buf_is_valid(buf) then
         return buf
@@ -660,7 +660,7 @@ function M.last_buf()
 end
 
 ---Forget cached file lists (e.g. after creating files).
-function M.reset()
+function M.clear_path_cache()
     cache = nil
 end
 

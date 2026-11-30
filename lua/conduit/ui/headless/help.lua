@@ -35,20 +35,20 @@ end
 
 function Help:open()
     self.is_open = true
-    self:changed()
+    self:emit_change()
 end
 
 function Help:close()
     if self.is_open then
         self.is_open = false
-        self:changed()
+        self:emit_change()
     end
 end
 
 ---@param query string
 function Help:filter(query)
     self.query = query
-    self:changed()
+    self:emit_change()
 end
 
 return M

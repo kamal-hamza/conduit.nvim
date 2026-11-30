@@ -14,7 +14,7 @@ local sources = {}
 ---Commands available in `buf`.
 ---@param buf integer
 ---@return conduit.Command[]
-function M.list(buf)
+function M.available_commands(buf)
     local source = sources[buf]
     if not source then
         return {}
@@ -26,8 +26,8 @@ end
 ---@param buf integer
 ---@param name string
 ---@return conduit.Command?
-function M.find(buf, name)
-    for _, cmd in ipairs(M.list(buf)) do
+function M.find_command(buf, name)
+    for _, cmd in ipairs(M.available_commands(buf)) do
         if cmd.name == name then
             return cmd
         end
@@ -36,7 +36,7 @@ end
 
 ---@param cmd conduit.Command
 ---@return string?
-function M.hint(cmd)
+function M.input_hint(cmd)
     local hint = type(cmd.input) == "table" and cmd.input.hint
     return type(hint) == "string" and hint ~= "" and hint or nil
 end
@@ -46,7 +46,7 @@ end
 ---@param before string Text before the cursor on its line
 ---@param row integer 0-based line of the cursor
 ---@return integer?, string?
-function M.query(before, row)
+function M.typed_command(before, row)
     if row ~= 0 then
         return nil
     end
@@ -59,7 +59,7 @@ end
 ---Split prompt text into a command name and its arguments, if it starts with one.
 ---@param text string
 ---@return string? name, string? args
-function M.parse(text)
+function M.split_command(text)
     local name, args = text:match("^/([^%s/]+)%s*(.*)$")
     if name then
         return name, args
@@ -71,8 +71,8 @@ end
 ---@param buf integer
 ---@param query string
 ---@return conduit.Command[]
-function M.items(buf, query)
-    local list = M.list(buf)
+function M.matching_commands(buf, query)
+    local list = M.available_commands(buf)
     if query == "" then
         return list
     end
@@ -93,7 +93,7 @@ end
 
 ---Show the input hint after `/name ` while no arguments have been typed.
 ---@param buf integer
-function M.update_hint(buf)
+function M.update_input_hint(buf)
     if not vim.api.nvim_buf_is_valid(buf) then
         return
     end
@@ -103,8 +103,8 @@ function M.update_hint(buf)
     if not name or #lines > 1 then
         return
     end
-    local cmd = M.find(buf, name)
-    local hint = cmd and M.hint(cmd)
+    local cmd = M.find_command(buf, name)
+    local hint = cmd and M.input_hint(cmd)
     if hint then
         vim.api.nvim_buf_set_extmark(buf, ns, 0, #lines[1], {
             virt_text = { { (space == "" and " " or "") .. hint, "ConduitPlaceholder" } },
@@ -116,13 +116,13 @@ end
 ---Offer `source`'s commands in `buf` and show input hints as you type.
 ---@param buf integer
 ---@param source fun(): conduit.Command[]
-function M.attach(buf, source)
+function M.attach_source(buf, source)
     require("conduit.ui.hl").setup()
     sources[buf] = source
     vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
         buffer = buf,
         callback = function()
-            M.update_hint(buf)
+            M.update_input_hint(buf)
         end,
     })
     vim.api.nvim_create_autocmd("BufWipeout", {

@@ -80,7 +80,7 @@ end
 ---Drop leading UTF-8 continuation bytes, so a cut never starts mid-character.
 ---@param s string
 ---@return string
-local function utf8_start(s)
+local function drop_partial_utf8_prefix(s)
     local i = 1
     while i <= #s do
         local b = s:byte(i)
@@ -96,7 +96,7 @@ end
 ---produce invalid JSON.
 ---@param s string
 ---@return string
-function Terminal.sanitize(s)
+function Terminal.sanitize_utf8(s)
     if not s:find("[\128-\255]") then
         return s
     end
@@ -124,14 +124,14 @@ function Terminal.sanitize(s)
 end
 
 ---@return string
-function Terminal:output()
+function Terminal:output_text()
     if #self.chunks > 1 then
         self.chunks = { table.concat(self.chunks) }
     end
     return self.chunks[1] or ""
 end
 
-function Terminal:_notify()
+function Terminal:_notify_subscribers()
     for _, fn in pairs(self.subscribers) do
         pcall(fn, self)
     end
@@ -139,7 +139,7 @@ end
 
 ---Append output, dropping the oldest bytes beyond the limit.
 ---@param data string
-function Terminal:append(data)
+function Terminal:append_output(data)
     if data == "" then
         return
     end
@@ -147,10 +147,10 @@ function Terminal:append(data)
     self.size = self.size + #data
     if self.size > self.limit then
         local all = table.concat(self.chunks)
-        local kept = utf8_start(all:sub(#all - self.limit + 1))
+        local kept = drop_partial_utf8_prefix(all:sub(#all - self.limit + 1))
         self.chunks, self.size, self.truncated = { kept }, #kept, true
     end
-    self:_notify()
+    self:_notify_subscribers()
 end
 
 ---Replace the whole output (a `terminal_output` snapshot).
@@ -158,16 +158,16 @@ end
 function Terminal:set_output(data)
     self.chunks, self.size, self.truncated = {}, 0, false
     if #data > self.limit then
-        data = utf8_start(data:sub(#data - self.limit + 1))
+        data = drop_partial_utf8_prefix(data:sub(#data - self.limit + 1))
         self.truncated = true
     end
     self.chunks, self.size = { data }, #data
-    self:_notify()
+    self:_notify_subscribers()
 end
 
 ---Record the exit and answer everyone waiting for it.
 ---@param status conduit.ExitStatus
-function Terminal:exited(status)
+function Terminal:record_exit(status)
     if self.exit then
         return
     end
@@ -179,14 +179,14 @@ function Terminal:exited(status)
     for _, respond in ipairs(waiters) do
         respond(status)
     end
-    self:_notify()
+    self:_notify_subscribers()
 end
 
 ---ACP `terminal/output` result.
 ---@return table
-function Terminal:output_result()
+function Terminal:acp_output()
     return {
-        output = Terminal.sanitize(self:output()),
+        output = Terminal.sanitize_utf8(self:output_text()),
         truncated = self.truncated,
         exitStatus = self.exit and { exitCode = self.exit.exitCode, signal = self.exit.signal } or nil,
     }
@@ -194,7 +194,7 @@ end
 
 ---Call `respond(status)` once the command exits (right away if it has).
 ---@param respond fun(status: conduit.ExitStatus)
-function Terminal:wait(respond)
+function Terminal:wait_for_exit(respond)
     if self.exit then
         return respond(self.exit)
     end
@@ -213,7 +213,7 @@ function Terminal:unsubscribe(key)
 end
 
 ---@param sig integer
-function Terminal:_signal(sig)
+function Terminal:_send_signal(sig)
     local proc = self.proc
     if not proc then
         return
@@ -233,10 +233,10 @@ function Terminal:kill()
     if not self.proc or self.exit then
         return
     end
-    self:_signal(15)
+    self:_send_signal(15)
     vim.defer_fn(function()
         if self.proc and not self.exit then
-            self:_signal(9)
+            self:_send_signal(9)
         end
     end, KILL_GRACE_MS)
 end
@@ -260,7 +260,7 @@ end
 ---@param command string
 ---@param args string[]
 ---@return string
-local function display_command(command, args)
+local function command_label(command, args)
     if #args == 0 then
         return command
     end
@@ -274,13 +274,13 @@ end
 ---The argv for a `terminal/create` request, and the command line to show.
 ---@param params table ACP `CreateTerminalRequest`
 ---@return string[]? argv, string shown
-function Terminal.argv(params)
+function Terminal.argv_from_request(params)
     local command = params.command
     if type(command) ~= "string" or command == "" then
         return nil, ""
     end
     local args = type(params.args) == "table" and params.args or {}
-    local shown = display_command(command, args)
+    local shown = command_label(command, args)
     if is_shell_line(command, args) then
         -- Some agents send a whole shell line as the command.
         return vim.fn.has("win32") == 1 and { "cmd.exe", "/s", "/c", command } or { "sh", "-c", command }, shown
@@ -292,7 +292,7 @@ end
 ---@param params table
 ---@param default string
 ---@return string
-function Terminal.cwd(params, default)
+function Terminal.cwd_from_request(params, default)
     local cwd = params.cwd
     if type(cwd) ~= "string" or not vim.startswith(cwd, "/") and not cwd:match("^%a:[/\\]") then
         return default
@@ -308,7 +308,7 @@ end
 ---@return conduit.Terminal?, string?
 function Terminal.spawn(id, params, cwd, opts)
     opts = opts or {}
-    local argv, shown = Terminal.argv(params)
+    local argv, shown = Terminal.argv_from_request(params)
     local cmd = opts.argv or argv
     if not cmd then
         return nil, "missing command"
@@ -323,7 +323,7 @@ function Terminal.spawn(id, params, cwd, opts)
             extra[var.name] = tostring(var.value or "")
         end
     end
-    local env, clear_env = require("conduit.sandbox").env(extra)
+    local env, clear_env = require("conduit.sandbox").command_env(extra)
 
     local term = Terminal.new(id, {
         session_id = params.sessionId,
@@ -334,7 +334,7 @@ function Terminal.spawn(id, params, cwd, opts)
     local function on_output(_, data)
         if data then
             vim.schedule(function()
-                term:append(data)
+                term:append_output(data)
             end)
         end
     end
@@ -349,7 +349,7 @@ function Terminal.spawn(id, params, cwd, opts)
     }, function(obj)
         vim.schedule(function()
             local signal = obj.signal ~= 0 and (SIGNALS[obj.signal] or ("SIG" .. obj.signal)) or nil
-            term:exited({ exitCode = not signal and obj.code or nil, signal = signal })
+            term:record_exit({ exitCode = not signal and obj.code or nil, signal = signal })
         end)
     end)
     if not ok then
@@ -365,7 +365,7 @@ function Terminal.spawn(id, params, cwd, opts)
             desc = "Kill commands started by conduit agents",
             callback = function()
                 for t in pairs(live) do
-                    t:_signal(9)
+                    t:_send_signal(9)
                 end
             end,
         })
@@ -391,7 +391,7 @@ end
 
 ---A short description of the exit, or nil while running or for a clean exit.
 ---@return string?
-function Terminal:exit_text()
+function Terminal:exit_description()
     local exit = self.exit
     if not exit then
         return nil

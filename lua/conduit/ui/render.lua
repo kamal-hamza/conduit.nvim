@@ -5,7 +5,7 @@ local M = {}
 local pending = {}
 
 ---@param buf integer
-function M.attach(buf)
+function M.attach_markview(buf)
     if not package.loaded["markview"] then
         return
     end
@@ -20,7 +20,7 @@ end
 
 ---Re-render `buf` soon (debounced), after programmatic changes.
 ---@param buf integer
-function M.refresh(buf)
+function M.schedule_rerender(buf)
     if not package.loaded["markview"] or pending[buf] then
         return
     end

@@ -43,19 +43,19 @@ end
 
 ---The text shown for the current source.
 ---@return string
-local function text()
+local function source_text()
     local src = M.source
     if src.job then
-        return src.job:_display()
+        return src.job:_conversation_text()
     elseif src.entry then
-        return require("conduit.history").markdown(src.entry)
+        return require("conduit.history").entry_markdown(src.entry)
     end
     return ""
 end
 
 ---Answer entries of the history, newest first, for `[[` and `]]`.
 ---@return conduit.HistoryEntry[]
-local function answers()
+local function answer_entries()
     return vim.tbl_filter(function(e)
         return e.kind == "answer"
     end, require("conduit.history").load())
@@ -63,8 +63,8 @@ end
 
 ---Step `count` answers back (positive) or forward through the history.
 ---@param count integer
-local function step(count)
-    local list = answers()
+local function step_answers(count)
+    local list = answer_entries()
     if #list == 0 then
         return vim.notify("[conduit] no answers in the history", vim.log.levels.INFO)
     end
@@ -94,7 +94,7 @@ local function map_keys(buf)
         if src.job then
             src.job:follow_up()
         elseif src.entry then
-            require("conduit.inline").continue(src.entry)
+            require("conduit.inline").follow_up_entry(src.entry)
         end
     end, "follow up")
     map("a", function()
@@ -102,15 +102,15 @@ local function map_keys(buf)
         if not job then
             return vim.notify("[conduit] open the answer's request to apply code from it", vim.log.levels.INFO)
         end
-        job:apply_code()
+        job:apply_last_code_block()
     end, "apply the last code block")
     map("gf", function()
         local src = M.source
-        local origin = M.code_win()
+        local origin = M.find_code_window()
         if src.job then
-            require("conduit.inline").reveal(src.job, origin)
+            require("conduit.inline").jump_to_job(src.job, origin)
         elseif src.entry then
-            require("conduit.history").jump(src.entry, origin)
+            require("conduit.history").jump_to_entry(src.entry, origin)
         end
     end, "go to the request")
     map("<C-c>", function()
@@ -119,10 +119,10 @@ local function map_keys(buf)
         end
     end, "cancel the reply")
     map("[[", function()
-        step(vim.v.count1)
+        step_answers(vim.v.count1)
     end, "older answer")
     map("]]", function()
-        step(-vim.v.count1)
+        step_answers(-vim.v.count1)
     end, "newer answer")
     map("gh", function()
         require("conduit.ui.history_float").open()
@@ -146,16 +146,16 @@ local function ensure_buf()
     pcall(vim.api.nvim_buf_set_name, buf, "conduit://answer")
     vim.diagnostic.enable(false, { bufnr = buf })
     map_keys(buf)
-    require("conduit.ui.render").attach(buf)
+    require("conduit.ui.render").attach_markview(buf)
     M.buf = buf
     return buf
 end
 
 ---A normal window that isn't the sidebar, to go back to.
 ---@return integer
-function M.code_win()
+function M.find_code_window()
     local job = M.source.job
-    local win = job and job:_code_win()
+    local win = job and job:_find_code_window()
     if win then
         return win
     end
@@ -168,7 +168,7 @@ function M.code_win()
 end
 
 ---@return integer
-local function width()
+local function sidebar_width()
     local w = config.options.ui.sidebar.width
     if w <= 1 then
         w = math.floor(vim.o.columns * w)
@@ -187,7 +187,7 @@ local function open_win()
     local win = vim.api.nvim_open_win(buf, false, {
         split = right and "right" or "left",
         win = -1,
-        width = width(),
+        width = sidebar_width(),
     })
     vim.wo[win].wrap = true
     vim.wo[win].linebreak = true
@@ -203,7 +203,7 @@ local function open_win()
 end
 
 ---Redraw the winbar: agent, what it's doing, and the key hint.
-function M.status()
+function M.render_winbar()
     if not M.is_open() then
         return
     end
@@ -226,23 +226,23 @@ function M.status()
 end
 
 ---Put the current text in the buffer. Follows the end while the sidebar isn't focused.
-function M.render()
+function M.render_text()
     local buf = M.buf
     if not buf or not vim.api.nvim_buf_is_valid(buf) then
         return
     end
-    local lines = vim.split(text(), "\n", { plain = true })
+    local lines = vim.split(source_text(), "\n", { plain = true })
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
-    require("conduit.ui.render").refresh(buf)
+    require("conduit.ui.render").schedule_rerender(buf)
     local win = M.win
     if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() ~= win then
         local job = M.source.job
         local row = job and job.busy and #lines or 1
         pcall(vim.api.nvim_win_set_cursor, win, { row, 0 })
     end
-    M.status()
+    M.render_winbar()
 end
 
 ---Show a live request or a history entry. The previous request, if it's done,
@@ -262,7 +262,7 @@ function M.show(source, opts)
     end
     ensure_buf()
     open_win()
-    M.render()
+    M.render_text()
     if opts and opts.focus and M.win then
         vim.api.nvim_set_current_win(M.win)
     end
@@ -270,9 +270,9 @@ end
 
 ---Redraw if `job` is what the sidebar shows.
 ---@param job conduit.InlineJob
-function M.update(job)
+function M.redraw_if_showing(job)
     if M.source.job == job then
-        M.render()
+        M.render_text()
     end
 end
 
@@ -281,7 +281,7 @@ end
 function M.focus()
     if not M.is_open() then
         if not M.source.job and not M.source.entry then
-            local latest = answers()[1]
+            local latest = answer_entries()[1]
             if not latest then
                 vim.notify("[conduit] no answer to show", vim.log.levels.INFO)
                 return false
@@ -290,7 +290,7 @@ function M.focus()
         end
         ensure_buf()
         open_win()
-        M.render()
+        M.render_text()
     end
     vim.api.nvim_set_current_win(assert(M.win))
     return true
@@ -316,9 +316,9 @@ function M.toggle()
     if M.source.job or M.source.entry then
         ensure_buf()
         open_win()
-        return M.render()
+        return M.render_text()
     end
-    local latest = answers()[1]
+    local latest = answer_entries()[1]
     if not latest then
         return vim.notify("[conduit] no answer to show", vim.log.levels.INFO)
     end

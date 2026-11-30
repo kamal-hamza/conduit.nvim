@@ -34,15 +34,15 @@ function M.check()
     for name, spec in vim.spairs(options.agents) do
         local agent = agents[name]
         -- Transport support is only known once the agent has started.
-        local caps = agent and agent.info and mcp.capabilities(agent) or nil
-        for server_name, server in vim.spairs(mcp.configured(spec)) do
+        local caps = agent and agent.info and mcp.transport_capabilities(agent) or nil
+        for server_name, server in vim.spairs(mcp.configured_servers(spec)) do
             any_server = true
             local label = ("%s: %s"):format(name, server_name)
-            if not mcp.enabled(server) then
+            if not mcp.is_server_enabled(server) then
                 vim.health.info(label .. " (disabled)")
             else
                 ---@cast server conduit.McpServer
-                local entry, err = mcp.build(server_name, server, caps)
+                local entry, err = mcp.server_payload(server_name, server, caps)
                 local kind = server.type or "stdio"
                 if not entry then
                     vim.health.warn(("%s (%s): %s"):format(label, kind, err))
@@ -70,10 +70,10 @@ function M.check()
         if agent.info then
             any_prompt = true
             local caps = (agent.info.agentCapabilities or {}).promptCapabilities or {}
-            local function yes(cap)
+            local function yes_no(cap)
                 return caps[cap] == true and "yes" or "no"
             end
-            local line = ("%s: images %s, embedded context %s"):format(name, yes("image"), yes("embeddedContext"))
+            local line = ("%s: images %s, embedded context %s"):format(name, yes_no("image"), yes_no("embeddedContext"))
             if caps.image == true then
                 vim.health.ok(line)
             else
@@ -85,7 +85,7 @@ function M.check()
         vim.health.info("Start an agent to see whether it accepts images and embedded context")
     end
 
-    vim.health.info("History: " .. require("conduit.history").path())
+    vim.health.info("History: " .. require("conduit.history").file_path())
     vim.health.info("Log file: " .. require("conduit.log").path)
 
     vim.health.start("conduit.nvim: sandbox")

@@ -118,19 +118,19 @@ local takes_value = { model = "model", effort = "effort", mode = "mode" }
 ---Option ids, or values of option `key`, for inline requests.
 ---@param key? string
 ---@return string[]
-local function inline_options(key)
+local function inline_option_completions(key)
     local agents = package.loaded["conduit.agents"] and require("conduit.agents")
     local agent = agents and agents.get(agents.inline_name())
     if not agent then
         return {}
     end
-    local opts = require("conduit.inline").request_options(agent)
+    local opts = require("conduit.inline").options_for_new_request(agent)
     if not key then
         return vim.tbl_map(function(o)
             return o.id
         end, opts)
     end
-    local option = require("conduit.options").find(opts, key)
+    local option = require("conduit.options").find_option(opts, key)
     return option and vim.tbl_map(function(c)
         return c.value
     end, option.choices) or {}
@@ -158,7 +158,7 @@ end, {
         if #words == 2 then
             candidates = vim.tbl_keys(subcommands)
         elseif #words == 3 and takes_value[words[2]] then
-            candidates = inline_options(takes_value[words[2]])
+            candidates = inline_option_completions(takes_value[words[2]])
         elseif #words == 3 and words[2] == "review" then
             candidates = { "toggle" }
         elseif #words == 3 and words[2] == "history" then
@@ -166,9 +166,9 @@ end, {
         elseif #words == 3 and (words[2] == "accept" or words[2] == "reject") then
             candidates = { "all" }
         elseif #words == 3 and words[2] == "option" then
-            candidates = inline_options()
+            candidates = inline_option_completions()
         elseif #words == 4 and words[2] == "option" then
-            candidates = inline_options(words[3])
+            candidates = inline_option_completions(words[3])
         end
         table.sort(candidates)
         return vim.tbl_filter(function(s)

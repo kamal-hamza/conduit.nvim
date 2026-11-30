@@ -17,12 +17,12 @@ local M = {}
 
 ---@param choices table[]
 ---@return conduit.Choice[]
-local function flatten(choices)
+local function flatten_choices(choices)
     local out = {}
     for _, c in ipairs(choices or {}) do
         if c.options then
             -- Grouped select options.
-            vim.list_extend(out, flatten(c.options))
+            vim.list_extend(out, flatten_choices(c.options))
         else
             table.insert(out, { value = c.value, name = c.name or c.value, description = c.description })
         end
@@ -41,7 +41,7 @@ function M.from_config_options(config_options)
                 name = o.name or o.id,
                 category = o.category,
                 current = o.currentValue,
-                choices = flatten(o.options),
+                choices = flatten_choices(o.options),
             })
         end
     end
@@ -93,7 +93,7 @@ local aliases = { effort = "thought_level" }
 ---@param options conduit.Option[]
 ---@param key string Option id or category (e.g. "model", "effort", "thought_level")
 ---@return conduit.Option?
-function M.find(options, key)
+function M.find_option(options, key)
     for _, o in ipairs(options) do
         if o.id == key then
             return o
@@ -105,13 +105,13 @@ function M.find(options, key)
         end
     end
     if aliases[key] then
-        return M.find(options, aliases[key])
+        return M.find_option(options, aliases[key])
     end
 end
 
 ---@param option conduit.Option
 ---@return string
-function M.current_name(option)
+function M.current_choice_name(option)
     for _, c in ipairs(option.choices) do
         if c.value == option.current then
             return c.name
@@ -124,7 +124,7 @@ end
 ---@param options conduit.Option[]
 ---@param key? string
 ---@param cb fun(option: conduit.Option, value: string)
-function M.pick(options, key, cb)
+function M.pick_option_value(options, key, cb)
     local function pick_value(option)
         vim.ui.select(option.choices, {
             prompt = option.name,
@@ -140,7 +140,7 @@ function M.pick(options, key, cb)
     end
 
     if key then
-        local option = M.find(options, key)
+        local option = M.find_option(options, key)
         if not option then
             return vim.notify(("[conduit] agent has no %q option"):format(key), vim.log.levels.WARN)
         end
@@ -152,7 +152,7 @@ function M.pick(options, key, cb)
     vim.ui.select(options, {
         prompt = "Session option",
         format_item = function(o)
-            return ("%s: %s"):format(o.name, M.current_name(o))
+            return ("%s: %s"):format(o.name, M.current_choice_name(o))
         end,
     }, function(option)
         if option then

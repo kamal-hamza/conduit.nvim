@@ -106,34 +106,34 @@ local function open_view(model, origin)
     map("<CR>", function()
         if model:selected() then
             close()
-            model:run("show")
+            model:run_action("show")
         end
     end, "Show in the sidebar")
     map("gf", function()
         if model:selected() then
             close()
-            model:run("jump")
+            model:run_action("jump")
         end
     end, "Jump")
     map("f", function()
         local entry = model:selected()
         if entry and entry.kind == "answer" then
             close()
-            model:run("follow_up")
+            model:run_action("follow_up")
         end
     end, "Follow up")
     map("r", function()
         local entry = model:selected()
         if entry and entry.kind ~= "change" then
             close()
-            model:run("rerun")
+            model:run_action("rerun")
         end
     end, "Re-run")
     map("u", function()
-        model:run("revert")
+        model:run_action("revert")
     end, "Revert the edit")
     map("dd", function()
-        model:run("delete")
+        model:run_action("delete")
     end, "Delete the entry")
     for _, lhs in ipairs({ "q", "<Esc>" }) do
         map(lhs, close, "Close")
@@ -164,13 +164,13 @@ function M.actions(origin)
             require("conduit.ui.sidebar").show({ entry = entry })
         end,
         jump = function(entry)
-            history.jump(entry, origin)
+            history.jump_to_entry(entry, origin)
         end,
         follow_up = function(entry)
-            require("conduit.inline").continue(entry)
+            require("conduit.inline").follow_up_entry(entry)
         end,
         rerun = function(entry)
-            history.jump(entry, origin)
+            history.jump_to_entry(entry, origin)
             local buf = vim.api.nvim_win_get_buf(origin)
             local last = math.min(entry.line2, vim.api.nvim_buf_line_count(buf))
             require("conduit.inline").request(
@@ -181,10 +181,10 @@ function M.actions(origin)
             )
         end,
         revert = function(entry)
-            return history.revert(entry)
+            return history.revert_entry(entry)
         end,
         delete = function(entry)
-            history.delete(entry.id)
+            history.delete_entry(entry.id)
         end,
     }
 end
