@@ -8,7 +8,7 @@ local M = {}
 ---same name once it's created.
 ---@param path string
 ---@return string
-function M.canonical(path)
+function M.canonical_path(path)
     path = vim.fs.normalize(path)
     local real = vim.uv.fs_realpath(path)
     if real then
@@ -17,7 +17,7 @@ function M.canonical(path)
     local dir = vim.uv.fs_realpath(vim.fs.dirname(path))
     return dir and vim.fs.joinpath(dir, vim.fs.basename(path)) or path
 end
-local canonical = M.canonical
+local canonical = M.canonical_path
 
 ---The loaded buffer for `path`, if any.
 ---@param path string
@@ -34,7 +34,7 @@ end
 
 ---@param params { path: string, line?: integer, limit?: integer }
 ---@return table?, table?
-function M.read(params)
+function M.read_text_file(params)
     local content
     local buf = M.find_buf(params.path)
     if buf then
@@ -62,7 +62,7 @@ end
 
 ---@param params { path: string, content: string }
 ---@return table?, table?
-function M.write(params)
+function M.write_text_file(params)
     local buf = M.find_buf(params.path)
     if buf then
         local lines = vim.split(params.content, "\n", { plain = true })

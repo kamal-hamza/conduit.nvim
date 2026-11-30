@@ -31,7 +31,7 @@ local warned = {}
 
 ---@param servers? conduit.McpServers
 ---@return table<string, conduit.McpServer|false>
-local function by_name(servers)
+local function index_by_name(servers)
     if type(servers) ~= "table" then
         return {}
     end
@@ -50,14 +50,14 @@ end
 ---`mcp_servers` replacing entries of the same name.
 ---@param spec { mcp_servers?: conduit.McpServers }
 ---@return table<string, conduit.McpServer|false>
-function M.configured(spec)
+function M.configured_servers(spec)
     local global = require("conduit.config").options.mcp_servers
-    return vim.tbl_extend("force", by_name(global), by_name(spec.mcp_servers))
+    return vim.tbl_extend("force", index_by_name(global), index_by_name(spec.mcp_servers))
 end
 
 ---@param value any
 ---@return string? value, string? err
-local function resolve(value)
+local function resolve_value(value)
     if type(value) == "function" then
         local ok, result = pcall(value)
         if not ok then
@@ -78,7 +78,7 @@ end
 ---@param map any
 ---@param what string "env" or "headers", for error messages
 ---@return table[]? pairs, string? err
-local function name_values(map, what)
+local function to_name_value_list(map, what)
     if map == nil then
         return {}
     elseif type(map) ~= "table" then
@@ -89,7 +89,7 @@ local function name_values(map, what)
         if type(key) ~= "string" then
             return nil, what .. " keys must be strings"
         end
-        local value, err = resolve(map[key])
+        local value, err = resolve_value(map[key])
         if not value then
             return nil, ("%s.%s: %s"):format(what, key, err)
         end
@@ -106,7 +106,7 @@ end
 ---@param server conduit.McpServer
 ---@param caps? table Agent `mcpCapabilities`; nil skips the transport check
 ---@return table? entry, string? err Why the server can't be sent
-function M.build(name, server, caps)
+function M.server_payload(name, server, caps)
     -- User config: `type` can hold anything, whatever the annotation says.
     local kind = server.type or "stdio" ---@type string
     if not TYPES[kind] then
@@ -123,13 +123,13 @@ function M.build(name, server, caps)
         end
         local args = {}
         for i, arg in ipairs(server.args or {}) do
-            local value, err = resolve(arg)
+            local value, err = resolve_value(arg)
             if not value then
                 return nil, ("args[%d]: %s"):format(i, err)
             end
             args[i] = value
         end
-        local env, err = name_values(server.env, "env")
+        local env, err = to_name_value_list(server.env, "env")
         if not env then
             return nil, err
         end
@@ -142,7 +142,7 @@ function M.build(name, server, caps)
     if caps and caps[kind] ~= true then
         return nil, ("the agent doesn't support %s MCP servers"):format(kind)
     end
-    local headers, err = name_values(server.headers, "headers")
+    local headers, err = to_name_value_list(server.headers, "headers")
     if not headers then
         return nil, err
     end
@@ -152,7 +152,7 @@ end
 ---Whether a configured server is turned on.
 ---@param server conduit.McpServer|false
 ---@return boolean
-function M.enabled(server)
+function M.is_server_enabled(server)
     if type(server) ~= "table" then
         return false
     end
@@ -167,7 +167,7 @@ end
 ---The agent's MCP transport capabilities (`agentCapabilities.mcpCapabilities`).
 ---@param agent { info?: table }
 ---@return table
-function M.capabilities(agent)
+function M.transport_capabilities(agent)
     local caps = agent.info and agent.info.agentCapabilities
     local mcp = type(caps) == "table" and caps.mcpCapabilities
     return type(mcp) == "table" and mcp or {}
@@ -177,13 +177,13 @@ end
 ---are left out with a warning (once per agent and server).
 ---@param agent { name: string, spec: conduit.AgentSpec, info?: table }
 ---@return table[]
-function M.servers(agent)
-    local caps = M.capabilities(agent)
+function M.session_servers(agent)
+    local caps = M.transport_capabilities(agent)
     local out = {}
-    for name, server in vim.spairs(M.configured(agent.spec)) do
-        if M.enabled(server) then
+    for name, server in vim.spairs(M.configured_servers(agent.spec)) do
+        if M.is_server_enabled(server) then
             ---@cast server conduit.McpServer
-            local entry, err = M.build(name, server, caps)
+            local entry, err = M.server_payload(name, server, caps)
             if entry then
                 table.insert(out, entry)
             else

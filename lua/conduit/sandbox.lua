@@ -22,21 +22,21 @@ local M = {}
 ---@alias conduit.Decision "allow"|"deny"|"ask"
 
 ---@return conduit.SandboxConfig
-local function opts()
+local function sandbox_config()
     return config.options.sandbox
 end
 
 ---@return boolean
 function M.enabled()
-    return opts().enabled ~= false
+    return sandbox_config().enabled ~= false
 end
 
 ---Canonical roots: the working directory and `sandbox.roots`.
 ---@return string[]
 function M.roots()
-    local out = { fs.canonical(vim.fn.getcwd()) }
-    for _, root in ipairs(opts().roots or {}) do
-        table.insert(out, fs.canonical(vim.fn.expand(root) --[[@as string]]))
+    local out = { fs.canonical_path(vim.fn.getcwd()) }
+    for _, root in ipairs(sandbox_config().roots or {}) do
+        table.insert(out, fs.canonical_path(vim.fn.expand(root) --[[@as string]]))
     end
     return out
 end
@@ -44,20 +44,20 @@ end
 ---@param path string
 ---@param cwd? string Base for relative paths
 ---@return string
-local function absolute(path, cwd)
+local function absolute_path(path, cwd)
     path = vim.fn.expand(path) --[[@as string]]
     if not vim.startswith(path, "/") and not path:match("^%a:[/\\]") then
         path = vim.fs.joinpath(cwd or vim.fn.getcwd(), path)
     end
-    return fs.canonical(path)
+    return fs.canonical_path(path)
 end
 
 ---Whether `path` is inside one of the roots.
 ---@param path string
 ---@param cwd? string
 ---@return boolean
-function M.inside(path, cwd)
-    local abs = absolute(path, cwd)
+function M.is_inside_roots(path, cwd)
+    local abs = absolute_path(path, cwd)
     for _, root in ipairs(M.roots()) do
         if abs == root or vim.startswith(abs, root:gsub("/$", "") .. "/") then
             return true
@@ -75,8 +75,8 @@ function M.check_paths(paths, cwd)
         return "allow"
     end
     for _, path in ipairs(paths) do
-        if not M.inside(path, cwd) then
-            return opts().outside == "ask" and "ask" or "deny",
+        if not M.is_inside_roots(path, cwd) then
+            return sandbox_config().outside == "ask" and "ask" or "deny",
                 ("%s is outside the project"):format(vim.fn.fnamemodify(path, ":~"))
         end
     end
@@ -94,7 +94,7 @@ local WRAPPERS = { env = true, command = true, exec = true, nohup = true, time =
 ---Drop leading `VAR=value` assignments and wrappers, so `env sudo x` is seen as `sudo x`.
 ---@param part string
 ---@return string
-local function unwrap(part)
+local function strip_command_wrappers(part)
     while true do
         local before = part
         part = part:gsub("^%(+%s*", ""):gsub("^[%a_][%w_]*=%S*%s+", "")
@@ -114,13 +114,13 @@ end
 ---`;`, `|`, `&` and newlines, noting command substitution and redirections.
 ---@param line string
 ---@return conduit.CommandParts
-function M.split(line)
+function M.split_command_line(line)
     local parts, redirects = {}, {} ---@type string[], string[]
     local substitution = false
     local cur, quote = {}, nil ---@type string[], string?
     local i, n = 1, #line
-    local function flush()
-        local part = unwrap(vim.trim(table.concat(cur)))
+    local function flush_part()
+        local part = strip_command_wrappers(vim.trim(table.concat(cur)))
         if part ~= "" then
             table.insert(parts, part)
         end
@@ -154,7 +154,7 @@ function M.split(line)
             if c == "&" and (prev == ">" or prev == "<" or line:sub(i + 1, i + 1) == ">") then
                 table.insert(cur, c)
             else
-                flush()
+                flush_part()
                 if (c == "|" or c == "&") and line:sub(i + 1, i + 1) == c then
                     i = i + 1
                 end
@@ -170,14 +170,14 @@ function M.split(line)
         end
         i = i + 1
     end
-    flush()
+    flush_part()
     return { parts = parts, substitution = substitution, redirects = redirects }
 end
 
 ---@param part string
 ---@param patterns string[]
 ---@return string? pattern The first that matches
-local function matches(part, patterns)
+local function first_matching_pattern(part, patterns)
     for _, pattern in ipairs(patterns or {}) do
         local ok, found = pcall(string.find, part, pattern)
         if ok and found then
@@ -198,10 +198,10 @@ function M.check_command(command, cwd)
         return "allow"
     end
     local line = type(command) == "table" and table.concat(command, "\n") or command --[[@as string]]
-    local policy = opts().commands or {}
-    local split = M.split(line)
+    local policy = sandbox_config().commands or {}
+    local split = M.split_command_line(line)
     for _, part in ipairs(split.parts) do
-        local rule = matches(part, policy.deny)
+        local rule = first_matching_pattern(part, policy.deny)
         if rule then
             return "deny", ("`%s` is blocked by sandbox.commands.deny"):format(part)
         end
@@ -221,7 +221,7 @@ function M.check_command(command, cwd)
         return policy.default == "deny" and "deny" or "ask", "uses command substitution"
     end
     for _, part in ipairs(split.parts) do
-        if not matches(part, policy.allow) then
+        if not first_matching_pattern(part, policy.allow) then
             local default = policy.default or "ask"
             return default, default ~= "allow" and ("`%s` isn't in sandbox.commands.allow"):format(part) or nil
         end
@@ -237,18 +237,18 @@ function M.tool_paths(call, cwd)
     local out = {} ---@type string[]
     for _, loc in ipairs(type(call.locations) == "table" and call.locations or {}) do
         if type(loc) == "table" and type(loc.path) == "string" and loc.path ~= "" then
-            table.insert(out, absolute(loc.path, cwd))
+            table.insert(out, absolute_path(loc.path, cwd))
         end
     end
     for _, item in ipairs(type(call.content) == "table" and call.content or {}) do
         if type(item) == "table" and item.type == "diff" and type(item.path) == "string" then
-            table.insert(out, absolute(item.path, cwd))
+            table.insert(out, absolute_path(item.path, cwd))
         end
     end
     local raw = type(call.rawInput) == "table" and call.rawInput or {}
     for _, key in ipairs({ "file_path", "path", "notebook_path" }) do
         if type(raw[key]) == "string" and raw[key] ~= "" then
-            table.insert(out, absolute(raw[key], cwd))
+            table.insert(out, absolute_path(raw[key], cwd))
         end
     end
     return out
@@ -270,7 +270,7 @@ function M.check_tool(call, cwd)
             return decision, reason
         end
     end
-    local info = require("conduit.ui.permission").describe(call)
+    local info = require("conduit.ui.permission").describe_tool_call(call)
     if info.command then
         return M.check_command(info.command, cwd)
     end
@@ -282,7 +282,7 @@ end
 ---@param options table[] ACP PermissionOption list
 ---@param decision "allow"|"deny"
 ---@return table?
-function M.option_for(options, decision)
+function M.permission_option_for(options, decision)
     local want = decision == "allow" and "allow_once" or "reject_once"
     local fallback = decision == "allow" and "allow_always" or "reject_always"
     local found
@@ -325,9 +325,9 @@ end
 ---Directories sandboxed commands may write: the roots, `isolation.writable`
 ---and the temp dirs, resolved through symlinks (the kernel sees real paths).
 ---@return string[]
-function M.writable()
+function M.writable_dirs()
     local out, seen = {}, {} ---@type string[], table<string, true>
-    local function add(dir)
+    local function add_real_dir(dir)
         if type(dir) ~= "string" or dir == "" then
             return
         end
@@ -338,20 +338,20 @@ function M.writable()
         end
     end
     for _, root in ipairs(M.roots()) do
-        add(root)
+        add_real_dir(root)
     end
-    for _, dir in ipairs(opts().isolation.writable or {}) do
-        add(dir)
+    for _, dir in ipairs(sandbox_config().isolation.writable or {}) do
+        add_real_dir(dir)
     end
-    add("/tmp")
-    add(os.getenv("TMPDIR"))
-    add(vim.fn.fnamemodify(vim.fn.tempname(), ":h:h"))
+    add_real_dir("/tmp")
+    add_real_dir(os.getenv("TMPDIR"))
+    add_real_dir(vim.fn.fnamemodify(vim.fn.tempname(), ":h:h"))
     return out
 end
 
 ---@param s string
 ---@return string
-local function sb_string(s)
+local function sbpl_string(s)
     return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
 end
 
@@ -360,7 +360,7 @@ end
 ---@param writable string[]
 ---@param network boolean
 ---@return string
-function M.profile(writable, network)
+function M.sandbox_exec_profile(writable, network)
     local lines = {
         "(version 1)",
         "(allow default)",
@@ -368,7 +368,7 @@ function M.profile(writable, network)
         "(allow file-write*",
     }
     for _, dir in ipairs(writable) do
-        table.insert(lines, "  (subpath " .. sb_string(dir) .. ")")
+        table.insert(lines, "  (subpath " .. sbpl_string(dir) .. ")")
     end
     vim.list_extend(lines, {
         '  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")',
@@ -386,11 +386,11 @@ end
 ---@param backend string
 ---@param cwd string
 ---@return string[]
-function M.wrap_with(cmd, backend, cwd)
-    local iso = opts().isolation
-    local writable = M.writable()
+function M.wrap_for_backend(cmd, backend, cwd)
+    local iso = sandbox_config().isolation
+    local writable = M.writable_dirs()
     if backend == "sandbox-exec" then
-        return vim.list_extend({ "sandbox-exec", "-p", M.profile(writable, iso.network) }, cmd)
+        return vim.list_extend({ "sandbox-exec", "-p", M.sandbox_exec_profile(writable, iso.network) }, cmd)
     end
     local args = { "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent" }
     for _, dir in ipairs(writable) do
@@ -409,8 +409,8 @@ local MINIMAL_ENV = { "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG"
 ---The environment for a command: Neovim's (or the minimal set) plus `extra`.
 ---@param extra? table<string, string>
 ---@return table<string, string>? env, boolean clear Pass `clear` to vim.system's `clear_env`
-function M.env(extra)
-    if not M.enabled() or opts().isolation.env ~= "minimal" then
+function M.command_env(extra)
+    if not M.enabled() or sandbox_config().isolation.env ~= "minimal" then
         return extra, false
     end
     local env = {} ---@type table<string, string>
@@ -426,15 +426,15 @@ end
 ---@param cwd string
 ---@return string[]? cmd, boolean isolated, string? err Nil `cmd` when it must not run
 ---@return conduit.Decision? unavailable What `isolation.unavailable` says, when no backend exists
-function M.wrap(cmd, cwd)
-    if not M.enabled() or not opts().isolation.enabled then
+function M.wrap_command(cmd, cwd)
+    if not M.enabled() or not sandbox_config().isolation.enabled then
         return cmd, false
     end
     local backend = M.backend()
     if backend then
-        return M.wrap_with(cmd, backend, cwd), true
+        return M.wrap_for_backend(cmd, backend, cwd), true
     end
-    local fallback = opts().isolation.unavailable
+    local fallback = sandbox_config().isolation.unavailable
     if fallback == "deny" then
         return nil, false, "no OS sandbox (sandbox-exec or bwrap) is installed"
     end
@@ -446,7 +446,7 @@ end
 ---@param what string What the agent wants, e.g. "run `make`"
 ---@param reason? string Why it's being asked
 ---@param cb fun(allowed: boolean)
-function M.ask(agent_name, what, reason, cb)
+function M.ask_user(agent_name, what, reason, cb)
     local prompt = ("%s wants to %s"):format(agent_name, what)
     if reason then
         prompt = prompt .. "\nsandbox: " .. reason
@@ -467,7 +467,7 @@ function M.session_meta()
     if not M.enabled() then
         return nil
     end
-    local cfg = opts()
+    local cfg = sandbox_config()
     local settings = { permissions = { ask = { "Bash" } } } ---@type table
     if cfg.isolation.enabled then
         settings.sandbox = { enabled = true, autoAllowBashIfSandboxed = false }
@@ -500,7 +500,7 @@ end
 ---@return string? err
 function M.check_option(option, value)
     local is_mode = option.category == "mode" or option.legacy == "mode" or option.id == "mode"
-    if is_mode and M.enabled() and not opts().bypass and M.is_bypass(value) then
+    if is_mode and M.enabled() and not sandbox_config().bypass and M.is_bypass(value) then
         return ("mode %q skips every permission check; set sandbox.bypass = true to allow it"):format(value)
     end
 end
@@ -511,7 +511,7 @@ function M.describe()
     if not M.enabled() then
         return { "sandbox: off (sandbox.enabled = false)" }
     end
-    local cfg = opts()
+    local cfg = sandbox_config()
     local lines = {
         "roots: " .. table.concat(
             vim.tbl_map(function(r)

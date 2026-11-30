@@ -37,7 +37,7 @@ function Store:unsubscribe(id)
     self.listeners[id] = nil
 end
 
-function Store:changed()
+function Store:emit_change()
     for _, fn in pairs(self.listeners) do
         fn(self)
     end

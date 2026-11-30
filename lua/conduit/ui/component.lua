@@ -63,7 +63,7 @@ end
 ---Plain text of rendered spans (for tests and width calculations).
 ---@param spans conduit.Spans
 ---@return string
-function M.text(spans)
+function M.spans_text(spans)
     local parts = {}
     for _, span in ipairs(spans) do
         if not span.raw then
@@ -76,21 +76,21 @@ end
 ---Cheap identity of a render result, so mounts only redraw when it changes.
 ---@param out table
 ---@return string
-local function key(out)
+local function render_key(out)
     local parts = {}
-    local function walk(t)
+    local function collect_parts(t)
         for _, v in ipairs(t) do
             if type(v) == "table" then
                 if type(v[1]) == "string" then
                     parts[#parts + 1] = v[1] .. "\1" .. (v[2] or "")
                 else
                     parts[#parts + 1] = "\3"
-                    walk(v)
+                    collect_parts(v)
                 end
             end
         end
     end
-    walk(out)
+    collect_parts(out)
     return table.concat(parts, "\0")
 end
 
@@ -139,7 +139,7 @@ function Mount:update(force)
         return
     end
     local out = M.render(self.name, props)
-    local k = key(out)
+    local k = render_key(out)
     if force or k ~= self.last then
         self.last = k
         self.surface.draw(out)

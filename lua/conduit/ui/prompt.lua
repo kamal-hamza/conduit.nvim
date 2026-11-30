@@ -79,7 +79,7 @@ end
 ---at the cursor alone often covers the very lines the request is about.
 ---@param anchor? conduit.PromptAnchor
 ---@return vim.api.keyset.win_config
-function M.placement(anchor)
+function M.float_placement(anchor)
     if anchor and vim.api.nvim_win_is_valid(anchor.win) then
         local height = vim.api.nvim_win_get_height(anchor.win)
         local below = win_row(anchor.win, anchor.last)
@@ -110,7 +110,7 @@ function M.open(opts)
     vim.bo[buf].filetype = "conduit_input"
     vim.diagnostic.enable(false, { bufnr = buf })
     pcall(vim.treesitter.start, buf, "markdown")
-    require("conduit.mentions").attach(buf, { commands = opts.commands })
+    require("conduit.mentions").attach_completion(buf, { commands = opts.commands })
 
     local mode = opts.mode
 
@@ -118,7 +118,7 @@ function M.open(opts)
     ---@return conduit.InlineMode?
     local function effective_mode()
         local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-        if mode and opts.commands and require("conduit.commands").parse(first) then
+        if mode and opts.commands and require("conduit.commands").split_command(first) then
             -- Agent commands run as-is and answer in a float (see `inline.run`).
             return "ask"
         end
@@ -130,7 +130,7 @@ function M.open(opts)
 
     ---The request's options, with this prompt's overrides applied.
     ---@return conduit.Option[]
-    local function request_options()
+    local function options_with_overrides()
         local out = {}
         for _, o in ipairs(opts.options and opts.options() or {}) do
             local copy = vim.deepcopy(o)
@@ -143,20 +143,20 @@ function M.open(opts)
     end
 
     ---@return conduit.Chunks
-    local function title()
+    local function title_chunks()
         local options = require("conduit.options")
-        local list = request_options()
-        local function value(key)
-            local option = options.find(list, key)
-            return option and option.current and options.current_name(option) or nil
+        local list = options_with_overrides()
+        local function current_choice(key)
+            local option = options.find_option(list, key)
+            return option and option.current and options.current_choice_name(option) or nil
         end
         local shown = effective_mode()
         local spans = require("conduit.ui.component").render("PromptTitle", {
             agent = opts.agent,
             mode = shown and mode_names[shown],
             mode_hl = shown and mode_hl[shown],
-            model = value("model"),
-            effort = value("thought_level"),
+            model = current_choice("model"),
+            effort = current_choice("thought_level"),
             range = opts.title,
         })
         return require("conduit.ui.surface").chunks(spans)
@@ -185,7 +185,7 @@ function M.open(opts)
     })
 
     ---@return conduit.Chunks
-    local function footer()
+    local function footer_chunks()
         local hints = { { "<CR>", "send" } }
         if mode then
             table.insert(hints, { "<C-t>", "mode" })
@@ -198,21 +198,21 @@ function M.open(opts)
         else
             vim.list_extend(hints, { { "q", "close" }, { "g?", "keys" } })
         end
-        return hl.keys(hints)
+        return hl.key_hint_chunks(hints)
     end
 
     local placeholder = mode and "Ask about these lines or describe an edit · @ adds context"
         or "Ask a follow-up · @ adds context"
 
     local anchor_win = opts.anchor and opts.anchor.win or vim.api.nvim_get_current_win()
-    local win_opts = vim.tbl_extend("force", M.placement(opts.anchor), {
-        width = hl.width(anchor_win),
+    local win_opts = vim.tbl_extend("force", M.float_placement(opts.anchor), {
+        width = hl.prompt_width(anchor_win),
         height = 1,
         style = "minimal",
         border = hl.border(),
-        title = title(),
+        title = title_chunks(),
         title_pos = "left",
-        footer = footer(),
+        footer = footer_chunks(),
         footer_pos = "right",
     })
     local win = vim.api.nvim_open_win(buf, true, win_opts)
@@ -234,7 +234,7 @@ function M.open(opts)
         end
         if effective_mode() ~= shown_mode then
             shown_mode = effective_mode()
-            vim.api.nvim_win_set_config(win, { title = title(), title_pos = "left" })
+            vim.api.nvim_win_set_config(win, { title = title_chunks(), title_pos = "left" })
         end
         -- Grow with the text.
         local height = vim.api.nvim_win_text_height(win, {}).all
@@ -279,14 +279,14 @@ function M.open(opts)
             local i = (vim.fn.index(modes, mode) + 1) % #modes
             mode = modes[i + 1]
             shown_mode = effective_mode()
-            vim.api.nvim_win_set_config(win, { title = title(), title_pos = "left" })
+            vim.api.nvim_win_set_config(win, { title = title_chunks(), title_pos = "left" })
         end, "cycle mode")
     end
     map("n", "<Esc>", close, "close")
     map("n", "q", close, "close")
     if opts.options then
         map({ "i", "n" }, "<C-o>", function()
-            if #request_options() == 0 then
+            if #options_with_overrides() == 0 then
                 return vim.notify(
                     "[conduit] the agent's options are known after its first session",
                     vim.log.levels.INFO
@@ -295,10 +295,10 @@ function M.open(opts)
             local insert = vim.api.nvim_get_mode().mode:sub(1, 1) == "i"
             vim.cmd.stopinsert()
             require("conduit.ui.headless.options")
-                .new(request_options, function(option, value)
+                .new(options_with_overrides, function(option, value)
                     overrides[option.id] = value
                     if vim.api.nvim_win_is_valid(win) then
-                        vim.api.nvim_win_set_config(win, { title = title(), title_pos = "left" })
+                        vim.api.nvim_win_set_config(win, { title = title_chunks(), title_pos = "left" })
                         vim.api.nvim_set_current_win(win)
                         if insert then
                             vim.cmd.startinsert({ bang = true })
@@ -321,7 +321,7 @@ function M.open(opts)
         buffer = buf,
         callback = function()
             if vim.api.nvim_win_is_valid(win) then
-                vim.api.nvim_win_set_config(win, { footer = footer(), footer_pos = "right" })
+                vim.api.nvim_win_set_config(win, { footer = footer_chunks(), footer_pos = "right" })
             end
         end,
     })

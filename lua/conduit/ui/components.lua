@@ -64,7 +64,7 @@ define({
     render = function(p)
         local out = {} ---@type conduit.Spans
         if p.agent then
-            out[#out + 1] = hl.agent(p.agent)
+            out[#out + 1] = hl.agent_chunk(p.agent)
         end
         if p.mode then
             out[#out + 1] = { (" %s "):format(p.mode), p.mode_hl }
@@ -82,7 +82,7 @@ define({
 
 ---@param seconds integer
 ---@return string
-local function age(seconds)
+local function format_age(seconds)
     if seconds < 60 then
         return "now"
     elseif seconds < 3600 then
@@ -92,7 +92,7 @@ local function age(seconds)
     end
     return ("%dd"):format(seconds / 86400)
 end
-M.age = age
+M.age = format_age
 
 local KIND_HL = { answer = "ConduitHistoryAnswer", edit = "ConduitHistoryEdit", change = "ConduitHistoryChange" }
 
@@ -115,7 +115,7 @@ define({
             { where .. "  ", "ConduitContext" },
             { prompt, p.cursor and "ConduitPickerCursor" or nil },
             { outcome, "ConduitMuted" },
-            { "  " .. age(math.max(0, p.now - e.time)), "ConduitMuted" },
+            { "  " .. format_age(math.max(0, p.now - e.time)), "ConduitMuted" },
         }
     end,
 })

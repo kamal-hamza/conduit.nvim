@@ -77,7 +77,7 @@ local REPLACE = "<replace>"
 ---closing fence, so code that itself contains fences survives.
 ---@param text string
 ---@return string
-function M.extract(text)
+function M.extract_replacement(text)
     text = text:match("<replace>(.-)</replace>") or text:match("<replace>(.*)$") or text
     return text:match("```+[^\n]*\n(.*)\n```+") or vim.trim(text)
 end
@@ -93,21 +93,21 @@ function Job:_selection_rows()
 end
 
 ---@param msg? string What the agent is doing; nil when it's done
-function Job:_status(msg)
+function Job:_set_phase(msg)
     self.phase = msg
     if msg then
         self.spinner:start()
     else
         self.spinner:stop()
     end
-    self:_render_status()
+    self:_render_progress()
 end
 
 ---Show the spinner above the range, and the phase in the sidebar while it shows this job.
-function Job:_render_status()
+function Job:_render_progress()
     local sidebar = require("conduit.ui.sidebar")
     if sidebar.source.job == self then
-        sidebar.status()
+        sidebar.render_winbar()
     end
     local first = self:_selection_rows()
     if self.cleaned or not first then
@@ -135,7 +135,7 @@ function Job:_render_status()
 end
 
 ---Decide whether the reply so far is an edit or an answer.
-function Job:_route()
+function Job:_detect_reply_kind()
     if self.kind then
         return
     end
@@ -143,25 +143,25 @@ function Job:_route()
         self.kind = "edit"
         return
     elseif self.mode == "ask" then
-        return self:_open_answer()
+        return self:_show_answer()
     end
     local head = self.text:gsub("^%s+", "")
     if vim.startswith(head, REPLACE) then
         self.kind = "edit"
     elseif #head >= #REPLACE or not vim.startswith(REPLACE, head) then
-        self:_open_answer()
+        self:_show_answer()
     end
 end
 
 ---The reply is an explanation: show it in the sidebar, without taking focus.
-function Job:_open_answer()
+function Job:_show_answer()
     self.kind = "answer"
     require("conduit.ui.sidebar").show({ job = self })
 end
 
 ---The window showing the code, if any.
 ---@return integer?
-function Job:_code_win()
+function Job:_find_code_window()
     if not vim.api.nvim_buf_is_valid(self.buf) then
         return nil
     end
@@ -174,13 +174,13 @@ end
 
 ---The answer conversation as shown: earlier turns plus the current reply.
 ---@return string
-function Job:_display()
+function Job:_conversation_text()
     return self.prior .. self.text
 end
 
 ---@param id string
 ---@param fields table
-function Job:_tool(id, fields)
+function Job:_remember_tool_call(id, fields)
     if not self.tools[id] then
         table.insert(self.tool_order, id)
     end
@@ -192,25 +192,25 @@ function Job:on_update(update)
     local kind = update.sessionUpdate
     if kind == "agent_message_chunk" and update.content and update.content.type == "text" then
         self.text = self.text .. update.content.text
-        self:_route()
+        self:_detect_reply_kind()
         if self.kind == "answer" then
-            self:_status("writing…")
+            self:_set_phase("writing…")
             if not self.detached then
-                require("conduit.ui.sidebar").update(self)
+                require("conduit.ui.sidebar").redraw_if_showing(self)
             end
         elseif self.kind == "edit" then
             -- Completed lines inside the code block streamed so far.
             local _, lines = (self.text:match("```[^\n]*\n(.*)$") or ""):gsub("\n", "")
-            self:_status(("writing · %d %s"):format(lines, lines == 1 and "line" or "lines"))
+            self:_set_phase(("writing · %d %s"):format(lines, lines == 1 and "line" or "lines"))
         end
     elseif kind == "agent_thought_chunk" then
-        self:_status("thinking…")
+        self:_set_phase("thinking…")
     elseif kind == "tool_call" and type(update.toolCallId) == "string" then
-        self:_tool(update.toolCallId, update)
+        self:_remember_tool_call(update.toolCallId, update)
         local title = type(update.title) == "string" and update.title:match("^[^\n]*") or nil
-        self:_status(title or "running a tool…")
+        self:_set_phase(title or "running a tool…")
     elseif kind == "tool_call_update" and type(update.toolCallId) == "string" then
-        self:_tool(update.toolCallId, update)
+        self:_remember_tool_call(update.toolCallId, update)
     end
 end
 
@@ -220,7 +220,13 @@ end
 function Job:request_permission(params, respond, reason)
     local permission = require("conduit.ui.permission")
     local call = params.toolCall or {}
-    permission.ask(self.agent.name, permission.merge(self.tools[call.toolCallId], call), params, respond, reason)
+    permission.ask(
+        self.agent.name,
+        permission.merge_tool_call(self.tools[call.toolCallId], call),
+        params,
+        respond,
+        reason
+    )
 end
 
 ---@param id string
@@ -228,7 +234,7 @@ end
 ---@param reason? string
 function Job:on_decision(id, decision, reason)
     if id ~= "" then
-        self:_tool(id, { toolCallId = id, decision = decision, reason = reason })
+        self:_remember_tool_call(id, { toolCallId = id, decision = decision, reason = reason })
     end
 end
 
@@ -239,31 +245,31 @@ end
 
 function Job:on_agent_exit(code)
     self.session_id = nil
-    self:_turn_done(("agent exited (code %d)"):format(code))
+    self:_on_turn_done(("agent exited (code %d)"):format(code))
 end
 
 ---Send `text` (with mention blocks resolved from `request`) as a turn.
 ---@param text string Full prompt text
 ---@param request string What the user typed, for mentions and history
 ---@param extra? table[] Content blocks to send after the mentions
-function Job:_send(text, request, extra)
+function Job:_send_turn(text, request, extra)
     self.busy = true
     self.text = ""
     M.jobs[self] = true
     table.insert(self.history, { role = "user", text = request })
-    local blocks = require("conduit.mentions").blocks(request, self.agent, { buf = self.buf })
+    local blocks = require("conduit.mentions").prompt_blocks(request, self.agent, { buf = self.buf })
     blocks[1] = { type = "text", text = text }
     vim.list_extend(blocks, extra or {})
-    self.agent:prompt(assert(self.session_id), blocks, function(err, result)
+    self.agent:send_prompt(assert(self.session_id), blocks, function(err, result)
         if not err and result and result.stopReason == "cancelled" then
             self.cancelled = true
         end
-        self:_turn_done(err)
+        self:_on_turn_done(err)
     end)
 end
 
 ---@param err? string
-function Job:_turn_done(err)
+function Job:_on_turn_done(err)
     if not self.busy then
         return
     end
@@ -275,7 +281,7 @@ function Job:_turn_done(err)
 
     if not self.kind and vim.trim(self.text) ~= "" and not err and not self.cancelled then
         -- A reply too short to have committed either way (e.g. "<rep") is an answer.
-        self:_open_answer()
+        self:_show_answer()
     end
 
     if self.kind == "answer" then
@@ -285,19 +291,19 @@ function Job:_turn_done(err)
             self.text = self.text .. "\n\n> cancelled"
             self.cancelled = false
         end
-        self:_status(nil)
-        self:_undecorate()
+        self:_set_phase(nil)
+        self:_clear_progress()
         require("conduit.history").record_answer(self)
         if self.detached then
             return self:close()
         end
-        require("conduit.ui.sidebar").update(self)
+        require("conduit.ui.sidebar").redraw_if_showing(self)
         return
     end
 
     -- Edit (or nothing at all): apply and finish.
     local first, last = self:_selection_rows()
-    self:_cleanup()
+    self:_end_session()
     local review = require("conduit.review")
     local history = require("conduit.history")
     if self.cancelled then
@@ -314,20 +320,20 @@ function Job:_turn_done(err)
         end
         return vim.notify("[conduit] inline request produced nothing to apply", vim.log.levels.WARN)
     end
-    local lines = vim.split(M.extract(self.text), "\n", { plain = true })
-    local path = review.wants_replies() and review.snapshot_buf(self, self.buf) or nil
+    local lines = vim.split(M.extract_replacement(self.text), "\n", { plain = true })
+    local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, lines)
-    M.flash(self.buf, first, first + #lines - 1)
+    M.flash_rows(self.buf, first, first + #lines - 1)
     history.record_edit(self, first, old, lines, path ~= nil)
     if path then
-        review.link(path, self.history_id)
-        review.refresh(path)
+        review.link_history_entry(path, self.history_id)
+        review.refresh_file(path)
     end
 end
 
 ---Remove the request's highlight and spinner, keeping the range marks (for `a`).
-function Job:_undecorate()
+function Job:_clear_progress()
     if not vim.api.nvim_buf_is_valid(self.buf) then
         return
     end
@@ -343,7 +349,7 @@ function Job:_undecorate()
 end
 
 ---Drop the session and buffer decorations. Idempotent.
-function Job:_cleanup()
+function Job:_end_session()
     if self.cleaned then
         return
     end
@@ -364,12 +370,12 @@ function Job:_cleanup()
 end
 
 function Job:close()
-    self:_cleanup()
+    self:_end_session()
 end
 
 ---Replace the range with the last code block of the answer.
-function Job:apply_code()
-    local code = require("conduit.ui.sidebar").last_code_block(self:_display())
+function Job:apply_last_code_block()
+    local code = require("conduit.ui.sidebar").last_code_block(self:_conversation_text())
     local first, last = self:_selection_rows()
     if self.cleaned then
         return vim.notify("[conduit] that request is over", vim.log.levels.WARN)
@@ -379,16 +385,20 @@ function Job:apply_code()
         return vim.notify("[conduit] the original lines are gone", vim.log.levels.WARN)
     end
     local review = require("conduit.review")
-    local path = review.wants_replies() and review.snapshot_buf(self, self.buf) or nil
+    local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, code)
     vim.api.nvim_buf_set_extmark(self.buf, ns, first + #code - 1, 0, { id = self.marks.last })
-    require("conduit.history").outcome(self, path and "pending" or "applied", { first = first, old = old, new = code })
+    require("conduit.history").record_outcome(
+        self,
+        path and "pending" or "applied",
+        { first = first, old = old, new = code }
+    )
     if path then
-        review.link(path, self.history_id)
-        review.refresh(path)
+        review.link_history_entry(path, self.history_id)
+        review.refresh_file(path)
     end
-    M.flash(self.buf, first, first + #code - 1)
+    M.flash_rows(self.buf, first, first + #code - 1)
 end
 
 ---Ask a follow-up question in the same session.
@@ -400,17 +410,17 @@ function Job:follow_up(question)
         return vim.notify("[conduit] the session has ended", vim.log.levels.WARN)
     end
     local function send(text)
-        self.prior = self:_display() .. ("\n\n---\n\n**You:** %s\n\n"):format(text)
+        self.prior = self:_conversation_text() .. ("\n\n---\n\n**You:** %s\n\n"):format(text)
         self.text = ""
-        self:_send(text, text)
-        require("conduit.ui.sidebar").update(self)
-        self:_status("thinking…")
+        self:_send_turn(text, text)
+        require("conduit.ui.sidebar").redraw_if_showing(self)
+        self:_set_phase("thinking…")
     end
     if question then
         return send(question)
     end
     local anchor ---@type conduit.PromptAnchor?
-    local win, first, last = self:_code_win(), self:_selection_rows()
+    local win, first, last = self:_find_code_window(), self:_selection_rows()
     if win and first and last and vim.api.nvim_get_current_win() == win then
         anchor = { win = win, first = first, last = last }
     end
@@ -440,7 +450,7 @@ end
 ---agent has opened a session.
 ---@param agent? conduit.Agent
 ---@return conduit.Option[]
-function M.request_options(agent)
+function M.options_for_new_request(agent)
     if not agent then
         return {}
     end
@@ -448,7 +458,7 @@ function M.request_options(agent)
     local list = vim.deepcopy(agent.last_options)
     local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
     for key, value in pairs(defaults) do
-        local option = options.find(list, key)
+        local option = options.find_option(list, key)
         if option then
             option.current = value
         end
@@ -469,7 +479,7 @@ end
 
 ---@param opts conduit.InlineOpts
 ---@return conduit.InlineJob
-function M.run(opts)
+function M.start_job(opts)
     hl.setup()
     local buf = opts.buf
     local count = vim.api.nvim_buf_line_count(buf)
@@ -498,7 +508,7 @@ function M.run(opts)
         cwd = vim.fn.getcwd(),
     }, Job)
     self.spinner = require("conduit.ui.spinner").new(function()
-        self:_render_status()
+        self:_render_progress()
     end)
     self.marks = {
         first = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {}),
@@ -513,7 +523,7 @@ function M.run(opts)
         }),
     }
     M.jobs[self] = true
-    self:_status("starting…")
+    self:_set_phase("starting…")
 
     local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":~:.")
     path = path ~= "" and path or "[No Name]"
@@ -526,7 +536,7 @@ function M.run(opts)
         prompt = PROMPTS.ask
             .. CONTINUE:format(opts.continues.text or "")
             .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
-    elseif require("conduit.commands").parse(opts.instruction) then
+    elseif require("conduit.commands").split_command(opts.instruction) then
         -- An agent command only runs when the prompt starts with it, so send it
         -- unwrapped with the selection attached, and show the result as an answer.
         self.mode = "ask"
@@ -550,16 +560,16 @@ function M.run(opts)
 
     if opts.continues then
         -- Asked from the sidebar: it shows the conversation from the start.
-        self:_open_answer()
+        self:_show_answer()
     end
 
-    local function fail(err)
+    local function fail_start(err)
         self.busy = true
-        self:_turn_done(err)
+        self:_on_turn_done(err)
     end
     self.agent:start(function(err)
         if err or self.cancelled then
-            return fail(err)
+            return fail_start(err)
         end
         self.agent:new_session(
             self.cwd,
@@ -567,10 +577,10 @@ function M.run(opts)
             function(serr, sid)
                 self.session_id = sid
                 if serr or self.cancelled then
-                    return fail(serr)
+                    return fail_start(serr)
                 end
-                self:_status("thinking…")
-                self:_send(prompt, opts.instruction, extra)
+                self:_set_phase("thinking…")
+                self:_send_turn(prompt, opts.instruction, extra)
             end,
             vim.tbl_extend("force", config.options.inline.options, opts.options or {}),
             { mcp = config.options.inline.mcp_servers }
@@ -583,8 +593,8 @@ end
 ---earlier conversation as context, answered in the sidebar.
 ---@param entry conduit.HistoryEntry
 ---@param question? string Prompted for when omitted
-function M.continue(entry, question)
-    local buf = require("conduit.history").entry_buf(entry)
+function M.follow_up_entry(entry, question)
+    local buf = require("conduit.history").load_entry_buf(entry)
     if not buf then
         return vim.notify("[conduit] that entry's file is gone", vim.log.levels.WARN)
     end
@@ -598,10 +608,10 @@ function M.continue(entry, question)
             return
         end
         local win = vim.fn.bufwinid(buf)
-        M.run({
+        M.start_job({
             agent = agent,
             buf = buf,
-            win = win ~= -1 and win or require("conduit.ui.sidebar").code_win(),
+            win = win ~= -1 and win or require("conduit.ui.sidebar").find_code_window(),
             line1 = entry.line1,
             line2 = entry.line2,
             instruction = text,
@@ -646,7 +656,7 @@ function M.request(line1, line2, instruction, mode)
     local function run(text, chosen, overrides)
         local agent = agents.get_or_create(agent_name)
         if agent then
-            return M.run({
+            return M.start_job({
                 agent = agent,
                 buf = buf,
                 win = win,
@@ -673,7 +683,7 @@ function M.request(line1, line2, instruction, mode)
             return agent and agent:get_commands() or {}
         end,
         options = function()
-            return M.request_options(agents.get(agent_name))
+            return M.options_for_new_request(agents.get(agent_name))
         end,
         mode = mode or "auto",
         anchor = { win = win, first = line1 - 1, last = line2 - 1 },
@@ -685,14 +695,14 @@ end
 ---picking whichever of the option and its value isn't given.
 ---@param key? string Option id or category (`model`, `effort`, `mode`, ...)
 ---@param value? string
-function M.choose_option(key, value)
+function M.set_default_option(key, value)
     local agents = require("conduit.agents")
     local options = require("conduit.options")
     local agent = agents.get_or_create(agents.inline_name())
     if not agent then
         return
     end
-    local list = M.request_options(agent)
+    local list = M.options_for_new_request(agent)
     if #list == 0 then
         return vim.notify(
             "[conduit] make a request first: the agent lists its options per session",
@@ -701,7 +711,7 @@ function M.choose_option(key, value)
     end
     ---@param option conduit.Option
     ---@param v string
-    local function set(option, v)
+    local function set_default(option, v)
         local err = require("conduit.sandbox").check_option(option, v)
         if err then
             return vim.notify("[conduit] " .. err, vim.log.levels.WARN)
@@ -710,13 +720,13 @@ function M.choose_option(key, value)
         vim.notify(("[conduit] %s = %s for new requests"):format(option.name or option.id, v), vim.log.levels.INFO)
     end
     if key and value then
-        local option = options.find(list, key)
+        local option = options.find_option(list, key)
         if not option then
             return vim.notify(("[conduit] %s has no %q option"):format(agent.name, key), vim.log.levels.WARN)
         end
-        return set(option, value)
+        return set_default(option, value)
     end
-    options.pick(list, key, set)
+    options.pick_option_value(list, key, set_default)
 end
 
 local flash_ns = vim.api.nvim_create_namespace("conduit.inline.flash")
@@ -725,7 +735,7 @@ local flash_ns = vim.api.nvim_create_namespace("conduit.inline.flash")
 ---@param buf integer
 ---@param first integer
 ---@param last integer
-function M.flash(buf, first, last)
+function M.flash_rows(buf, first, last)
     if not vim.api.nvim_buf_is_valid(buf) or last < first then
         return
     end
@@ -743,11 +753,11 @@ end
 ---Go to `job`'s range in `win` (default: the window showing it, else the current one).
 ---@param job conduit.InlineJob
 ---@param win? integer
-function M.reveal(job, win)
+function M.jump_to_job(job, win)
     if not vim.api.nvim_buf_is_valid(job.buf) then
         return
     end
-    win = job:_code_win() or win or vim.api.nvim_get_current_win()
+    win = job:_find_code_window() or win or vim.api.nvim_get_current_win()
     vim.api.nvim_set_current_win(win)
     if vim.api.nvim_win_get_buf(win) ~= job.buf then
         vim.api.nvim_win_set_buf(win, job.buf)
@@ -760,7 +770,7 @@ end
 
 ---Cancel all running inline requests.
 ---@return boolean any Whether there was anything to cancel
-function M.cancel()
+function M.cancel_all()
     local any = false
     for job in pairs(M.jobs) do
         job:cancel()

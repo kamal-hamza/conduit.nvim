@@ -42,7 +42,13 @@ end
 function Session:request_permission(params, respond, reason)
     local permission = require("conduit.ui.permission")
     local call = params.toolCall or {}
-    permission.ask(self.agent.name, permission.merge(self.tools[call.toolCallId], call), params, respond, reason)
+    permission.ask(
+        self.agent.name,
+        permission.merge_tool_call(self.tools[call.toolCallId], call),
+        params,
+        respond,
+        reason
+    )
 end
 
 function Session:on_agent_exit(code)
@@ -78,8 +84,8 @@ local function send(s, text)
     local done = false
     local function prompt()
         table.insert(s.history, { role = "user", text = text })
-        local blocks = require("conduit.mentions").blocks(text, s.agent)
-        s.agent:prompt(assert(s.session_id), blocks, function(err)
+        local blocks = require("conduit.mentions").prompt_blocks(text, s.agent)
+        s.agent:send_prompt(assert(s.session_id), blocks, function(err)
             s.err, done = err, true
         end)
     end
@@ -324,7 +330,7 @@ local review_ui = require("conduit.ui.review")
 local function review_file(lines)
     local path = vim.fn.tempname()
     vim.fn.writefile(lines, path)
-    return require("conduit.fs").canonical(path)
+    return require("conduit.fs").canonical_path(path)
 end
 
 ---The review entry for `path`, if it's tracked.
@@ -361,7 +367,7 @@ local function history_entries()
 end
 
 local function clear_history()
-    vim.fn.delete(require("conduit.history").path())
+    vim.fn.delete(require("conduit.history").file_path())
 end
 
 test("rpc: initialize handshake", function()
@@ -379,7 +385,7 @@ test("rpc: initialize handshake", function()
 end)
 
 test("permission: describe handles each rawInput shape and fallbacks", function()
-    local describe = require("conduit.ui.permission").describe
+    local describe = require("conduit.ui.permission").describe_tool_call
     local info = describe({ kind = "execute", rawInput = { command = { "git", "status", "--short" } } })
     assert(info.title == "run a command", info.title)
     assert(vim.deep_equal(info.command, { "git status --short" }), vim.inspect(info.command))
@@ -406,9 +412,9 @@ test("fs: reads prefer unsaved buffer contents", function()
     vim.cmd.edit(path)
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "in buffer" })
     local fs = require("conduit.fs")
-    assert(assert(fs.read({ path = path })).content == "in buffer\n")
+    assert(assert(fs.read_text_file({ path = path })).content == "in buffer\n")
 
-    fs.write({ path = path, content = "written\n" })
+    fs.write_text_file({ path = path, content = "written\n" })
     assert(vim.api.nvim_buf_get_lines(0, 0, -1, false)[1] == "written")
     assert(not vim.bo.modified)
     assert(vim.fn.readfile(path)[1] == "written")
@@ -425,7 +431,7 @@ test("agent: missing executable reports an error", function()
 end)
 
 test("inline: extracts the outermost fenced block", function()
-    local extract = require("conduit.inline").extract
+    local extract = require("conduit.inline").extract_replacement
     assert(extract("sure:\n```lua\nlocal x = 1\n```\n") == "local x = 1")
     assert(extract("````md\n```lua\nx\n```\n````") == "```lua\nx\n```")
     assert(extract("  bare  ") == "bare")
@@ -459,7 +465,7 @@ end)
 test("mentions: parses existing files and directories only", function()
     local root = fixture()
     local mentions = require("conduit.mentions")
-    local found = mentions.parse("see @a.lua, and @sub/ but not me@example.com or @missing.lua", root)
+    local found = mentions.parse_mentions("see @a.lua, and @sub/ but not me@example.com or @missing.lua", root)
     assert(#found == 2, vim.inspect(found))
     assert(found[1].rel == "a.lua" and not found[1].dir)
     assert(found[2].rel == "sub" and found[2].dir)
@@ -469,11 +475,11 @@ test("mentions: embeds content when supported, links otherwise", function()
     local root = fixture()
     local mentions = require("conduit.mentions")
     local embed = { info = { agentCapabilities = { promptCapabilities = { embeddedContext = true } } } }
-    local blocks = mentions.blocks("@a.lua @sub", embed, { root = root })
+    local blocks = mentions.prompt_blocks("@a.lua @sub", embed, { root = root })
     assert(#blocks == 3)
     assert(blocks[2].type == "resource" and blocks[2].resource.text == "alpha\n", vim.inspect(blocks[2]))
     assert(blocks[3].resource.text:find("b.lua", 1, true), blocks[3].resource.text)
-    local links = mentions.blocks("@a.lua", { info = {} }, { root = root })
+    local links = mentions.prompt_blocks("@a.lua", { info = {} }, { root = root })
     local link = assert(links[2])
     assert(link.type == "resource_link" and link.name == "a.lua")
     assert(link.uri == vim.uri_from_fname(root .. "/a.lua"))
@@ -485,7 +491,7 @@ test("mentions: images become image blocks when the agent accepts them", functio
     local blocks = {} ---@type table[]
     local msgs = capture_notify(function()
         -- No embeddedContext: images don't depend on it.
-        blocks = mentions.blocks("look @shot.png and @photo.jpg", prompt_caps({ image = true }), { root = root })
+        blocks = mentions.prompt_blocks("look @shot.png and @photo.jpg", prompt_caps({ image = true }), { root = root })
     end)
     assert(#msgs == 0, vim.inspect(msgs))
     assert(#blocks == 3, vim.inspect(blocks))
@@ -501,7 +507,7 @@ test("mentions: images are links with a warning when not accepted or too large",
     local mentions = require("conduit.mentions")
     local blocks = {} ---@type table[]
     local msgs = capture_notify(function()
-        blocks = mentions.blocks("@shot.png", prompt_caps({ embeddedContext = true }), { root = root })
+        blocks = mentions.prompt_blocks("@shot.png", prompt_caps({ embeddedContext = true }), { root = root })
     end)
     local link = assert(blocks[2])
     assert(link.type == "resource_link" and link.name == "shot.png" and link.mimeType == "image/png")
@@ -510,7 +516,7 @@ test("mentions: images are links with a warning when not accepted or too large",
     local max = mentions.max_image_bytes
     mentions.max_image_bytes = 10
     msgs = capture_notify(function()
-        blocks = mentions.blocks("@shot.png", prompt_caps({ image = true }), { root = root })
+        blocks = mentions.prompt_blocks("@shot.png", prompt_caps({ image = true }), { root = root })
     end)
     mentions.max_image_bytes = max
     assert(assert(blocks[2]).type == "resource_link", vim.inspect(blocks[2]))
@@ -520,7 +526,8 @@ end)
 test("mentions: images are detected by content, not extension", function()
     local root = image_fixture()
     local mentions = require("conduit.mentions")
-    local blocks = mentions.blocks("@fake.png", prompt_caps({ image = true, embeddedContext = true }), { root = root })
+    local blocks =
+        mentions.prompt_blocks("@fake.png", prompt_caps({ image = true, embeddedContext = true }), { root = root })
     local b = assert(blocks[2])
     assert(b.type == "resource" and b.resource.text == "not really a png\n", vim.inspect(b))
     assert(mentions.image_mime(root .. "/fake.png") == nil)
@@ -529,9 +536,9 @@ end)
 test("mentions: completion marks image files", function()
     local root = image_fixture()
     local mentions = require("conduit.mentions")
-    mentions.reset()
-    local items = mentions.items("shot", root)
-    mentions.reset()
+    mentions.clear_path_cache()
+    local items = mentions.completion_items("shot", root)
+    mentions.clear_path_cache()
     local item = assert(items[1])
     assert(item.word == "shot.png" and item.detail == "image", vim.inspect(item))
 end)
@@ -542,7 +549,7 @@ test("mentions: fuzzy candidates include files and directories", function()
     local words = function(query)
         return vim.tbl_map(function(i)
             return i.word
-        end, mentions.items(query, root))
+        end, mentions.completion_items(query, root))
     end
     assert(vim.tbl_contains(words("sbb"), "sub/b.lua"), vim.inspect(words("sbb")))
     assert(vim.tbl_contains(words(""), "sub/"))
@@ -588,10 +595,10 @@ test("mentions: special context (@buffer, @selection, @diagnostics, @quickfix)",
     )
     vim.fn.setqflist({ { bufnr = buf, lnum = 3, text = "look here" } })
 
-    local found = mentions.parse("fix @diagnostics in @selection, see @buffer and @quickfix.")
+    local found = mentions.parse_mentions("fix @diagnostics in @selection, see @buffer and @quickfix.")
     assert(#found == 4 and found[1].special == "diagnostics", vim.inspect(found))
 
-    local blocks = mentions.blocks("@buffer @selection @diagnostics @quickfix", nil, { buf = buf })
+    local blocks = mentions.prompt_blocks("@buffer @selection @diagnostics @quickfix", nil, { buf = buf })
     local texts = vim.tbl_map(function(b)
         return b.text
     end, vim.list_slice(blocks, 2))
@@ -741,7 +748,7 @@ test("prompt: opens under the range, above it near the bottom, else at the curso
     vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
     vim.api.nvim_win_set_cursor(win, { 1, 0 })
     vim.cmd("normal! zt")
-    local placement = require("conduit.ui.prompt").placement
+    local placement = require("conduit.ui.prompt").float_placement
     local height = vim.api.nvim_win_get_height(win)
 
     local below = placement({ win = win, first = 1, last = 2 })
@@ -820,7 +827,7 @@ test("mcp: builds stdio and http servers in ACP shape", function()
         spec = { cmd = "fake" },
         info = { agentCapabilities = { mcpCapabilities = { http = true } } },
     }
-    local servers = require("conduit.mcp").servers(agent)
+    local servers = require("conduit.mcp").session_servers(agent)
     config.mcp_servers = {}
     assert(
         vim.deep_equal(servers, {
@@ -854,7 +861,7 @@ test("mcp: accepts a list and per-agent overrides", function()
     }
     local names = vim.tbl_map(function(s)
         return s.name
-    end, require("conduit.mcp").servers(agent))
+    end, require("conduit.mcp").session_servers(agent))
     config.mcp_servers = {}
     assert(vim.deep_equal(names, { "four", "one" }), vim.inspect(names))
 end)
@@ -881,8 +888,8 @@ test("mcp: skips servers it can't send, warning once each", function()
     local mcp = require("conduit.mcp")
     local found ---@type table[]?
     local warned = warnings(function()
-        found = mcp.servers(agent)
-        mcp.servers(agent)
+        found = mcp.session_servers(agent)
+        mcp.session_servers(agent)
     end)
     local servers = assert(found)
     config.mcp_servers = {}
@@ -1041,8 +1048,8 @@ test("terminal: display lines strip escapes and resolve carriage returns", funct
     local Terminal = require("conduit.terminal")
     local lines = Terminal.display_lines("\27[32mok\27[0m\r\n10%\r50%\r100%\nend")
     assert(vim.deep_equal(lines, { "ok", "100%", "end" }), vim.inspect(lines))
-    assert(Terminal.sanitize("a\255b") == "a\239\191\189b")
-    assert(Terminal.sanitize("é") == "é")
+    assert(Terminal.sanitize_utf8("a\255b") == "a\239\191\189b")
+    assert(Terminal.sanitize_utf8("é") == "é")
 end)
 
 test("headless: picker filters, moves with counts and picks by number", function()
@@ -1063,14 +1070,14 @@ test("headless: picker filters, moves with counts and picks by number", function
     assert(model.cursor == 1, "moves wrap: " .. model.cursor)
     model:filter("i")
     assert(#model.filtered == 2 and model.filtered[1].label == "medium", vim.inspect(model.filtered))
-    model:pick(2)
+    model:pick_nth(2)
     assert(picked == 3, tostring(picked))
     model:cancel()
     assert(not cancelled, "a finished picker can't be cancelled")
 end)
 
 test("headless: options step through values both ways", function()
-    local step = require("conduit.ui.headless.options").step
+    local step = require("conduit.ui.headless.options").step_value
     local option = {
         id = "effort",
         name = "effort",
@@ -1144,7 +1151,7 @@ end)
 
 test("inline: request options reach the inline session", function()
     local buf = inline_buf()
-    local job = require("conduit.inline").run({
+    local job = require("conduit.inline").start_job({
         agent = assert(agents.get_or_create()),
         buf = buf,
         line1 = 2,
@@ -1153,7 +1160,7 @@ test("inline: request options reach the inline session", function()
         options = { effort = "high" },
     })
     wait_turn(job)
-    local option = require("conduit.options").find(job.agent:get_options(assert(job.session_id)), "effort")
+    local option = require("conduit.options").find_option(job.agent:get_options(assert(job.session_id)), "effort")
     assert(option and option.current == "high", vim.inspect(option))
     job.agent:set_option(assert(job.session_id), "effort", "low")
     reset_sidebar()
@@ -1193,11 +1200,11 @@ test("review: edits made on disk show as hunks in the open buffer", function()
     -- ]r jumps between hunks.
     vim.api.nvim_set_current_buf(buf)
     vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    review_ui.jump(1)
+    review_ui.jump_to_hunk(1)
     assert(vim.api.nvim_win_get_cursor(0)[1] == 2)
-    review_ui.jump(1)
+    review_ui.jump_to_hunk(1)
     assert(vim.api.nvim_win_get_cursor(0)[1] == 6)
-    review_ui.jump(-1)
+    review_ui.jump_to_hunk(-1)
     assert(vim.api.nvim_win_get_cursor(0)[1] == 2)
     review_cleanup()
 end)
@@ -1212,7 +1219,7 @@ test("review: hunks are accepted and rejected one at a time", function()
 
     -- Reject the first hunk: its line comes back, in the buffer and on disk.
     vim.api.nvim_win_set_cursor(0, { 2, 0 })
-    review_ui.act("reject")
+    review_ui.act_on_hunk("reject")
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
     assert(vim.deep_equal(lines, { "a", "old", "b", "c", "d", "new", "e" }), vim.inspect(lines))
     assert(not vim.bo[buf].modified)
@@ -1221,7 +1228,7 @@ test("review: hunks are accepted and rejected one at a time", function()
 
     -- Accept the second: nothing is left to review and the overlay goes away.
     vim.api.nvim_win_set_cursor(0, { 6, 0 })
-    review_ui.act("accept")
+    review_ui.act_on_hunk("accept")
     assert(tracked(path) == nil)
     assert(#review_marks(buf) == 0)
     assert(not has_map(buf, "]r") and not has_map(buf, "<localleader>a"))
@@ -1234,7 +1241,7 @@ test("review: rejecting restores files that aren't open", function()
     local chat = session()
     send(chat, "disk-edit " .. path)
     assert(vim.deep_equal(vim.fn.readfile(path), { "new", "keep" }))
-    local items = review.qflist()
+    local items = review.qf_items()
     assert(#items == 1 and items[1].text == "+1 −1" and items[1].lnum == 1, vim.inspect(items))
     review.reject(path)
     assert(vim.deep_equal(vim.fn.readfile(path), { "old", "keep" }))
@@ -1244,10 +1251,10 @@ end)
 
 test("review: created and deleted files are restored by rejecting them", function()
     local chat = session()
-    local created = require("conduit.fs").canonical(vim.fn.tempname())
+    local created = require("conduit.fs").canonical_path(vim.fn.tempname())
     send(chat, "disk-create " .. created)
     assert(vim.uv.fs_stat(created))
-    local items = review.qflist()
+    local items = review.qf_items()
     assert(#items == 1 and items[1].text == "created by the agent", vim.inspect(items))
     review.reject(created)
     assert(not vim.uv.fs_stat(created), "created file should be removed")
@@ -1255,11 +1262,11 @@ test("review: created and deleted files are restored by rejecting them", functio
     local deleted = review_file({ "precious", "lines" })
     send(chat, "disk-delete " .. deleted)
     assert(not vim.uv.fs_stat(deleted))
-    local deleted_items = review.qflist()
+    local deleted_items = review.qf_items()
     assert(#deleted_items == 1 and deleted_items[1].text == "deleted by the agent", vim.inspect(deleted_items))
     review.reject(deleted)
     assert(vim.deep_equal(vim.fn.readfile(deleted), { "precious", "lines" }))
-    assert(#review.list() == 0)
+    assert(#review.changed_files() == 0)
     review_cleanup()
 end)
 
@@ -1311,7 +1318,7 @@ test("review: unsaved changes in the buffer are left alone as a conflict", funct
     assert(file.conflict)
     assert(warned and warned:find("unsaved changes", 1, true), tostring(warned))
     assert(#review_marks(buf) == 0)
-    local item = assert(review.qflist()[1])
+    local item = assert(review.qf_items()[1])
     assert(item.text and item.text:find("conflict", 1, true), vim.inspect(item))
     -- Rejecting puts back what the buffer had when the agent started.
     review.reject(path)
@@ -1370,7 +1377,7 @@ test("review: :Conduit review lists changes; toggle and accept all", function()
     assert(require("conduit.config").options.review.enabled == true)
 
     vim.cmd("Conduit accept all")
-    assert(#review.list() == 0)
+    assert(#review.changed_files() == 0)
     assert(vim.deep_equal(vim.fn.readfile(a), { "new" }) and vim.deep_equal(vim.fn.readfile(b), { "x", "new" }))
     review_cleanup()
 end)
@@ -1451,8 +1458,8 @@ test("options: config options, defaults and set_option", function()
     local options = require("conduit.options")
     local sid = assert(s.session_id)
     local opts = s.agent:get_options(sid)
-    assert(assert(options.find(opts, "effort")).current == "low", "default should be applied")
-    assert(assert(options.find(opts, "thought_level")).id == "effort", "effort is found by category")
+    assert(assert(options.find_option(opts, "effort")).current == "low", "default should be applied")
+    assert(assert(options.find_option(opts, "thought_level")).id == "effort", "effort is found by category")
     local done
     s.agent:set_option(sid, "model", "smart", function(err)
         assert(not err, err)
@@ -1461,7 +1468,7 @@ test("options: config options, defaults and set_option", function()
     wait_for(function()
         return done
     end, "set_option")
-    assert(assert(options.find(s.agent:get_options(sid), "model")).current == "smart")
+    assert(assert(options.find_option(s.agent:get_options(sid), "model")).current == "smart")
     s.agent:close_session(sid)
 end)
 
@@ -1472,7 +1479,7 @@ test("options: legacy modes and models; bypass modes are refused", function()
     local options = require("conduit.options")
     local sid = assert(s.session_id)
     local opts = s.agent:get_options(sid)
-    assert(assert(options.find(opts, "mode")).current == "ask")
+    assert(assert(options.find_option(opts, "mode")).current == "ask")
     local done, err
     s.agent:set_option(sid, "model", "m2", function(e)
         done, err = true, e
@@ -1481,7 +1488,7 @@ test("options: legacy modes and models; bypass modes are refused", function()
         return done
     end, "set_model")
     assert(not err, err)
-    assert(assert(options.find(opts, "model")).current == "m2")
+    assert(assert(options.find_option(opts, "model")).current == "m2")
 
     -- The sandbox can't see what a bypass mode lets through, so it's off limits.
     done, err = false, nil
@@ -1489,7 +1496,7 @@ test("options: legacy modes and models; bypass modes are refused", function()
         done, err = true, e
     end)
     assert(done and err and err:find("sandbox.bypass", 1, true), tostring(err))
-    assert(assert(options.find(opts, "mode")).current == "ask")
+    assert(assert(options.find_option(opts, "mode")).current == "ask")
     local config = require("conduit.config").options
     config.sandbox.bypass = true
     done = false
@@ -1508,7 +1515,7 @@ test("mentions: typing @ opens completion in the prompt", function()
     vim.cmd.stopinsert()
     local items ---@type { col: integer, list: table[] }?
     local orig = vim.fn.complete
-    require("conduit.mentions").reset()
+    require("conduit.mentions").clear_path_cache()
     vim.fn.complete = function(col, list)
         items = { col = col, list = list }
     end
@@ -1667,7 +1674,7 @@ test("sidebar: [[ and ]] walk the answers in the history; f continues one", func
     -- Following up on a history entry starts a new request with the old conversation.
     press(sbuf, "[[")
     local entry = assert(sidebar.source.entry)
-    require("conduit.inline").continue(entry, "follow: more")
+    require("conduit.inline").follow_up_entry(entry, "follow: more")
     local job = assert(sidebar.source.job, "the follow-up shows in the sidebar")
     wait_turn(job)
     local text = sidebar_text()
@@ -1703,7 +1710,7 @@ test("history: answers keep the conversation and the tools the agent ran", funct
     assert(entry.turns and #entry.turns == 2 and entry.turns[1].text == "run it", vim.inspect(entry.turns))
     local tool = assert(entry.tools and entry.tools[1])
     assert(tool.kind == "execute" and tool.decision == "allow" and tool.status == "completed", vim.inspect(tool))
-    local md = require("conduit.history").markdown(entry)
+    local md = require("conduit.history").entry_markdown(entry)
     assert(md:find("Tools:\n- execute `echo one` completed (allow)", 1, true), md)
     reset_sidebar()
     vim.cmd("silent! %bwipeout!")
@@ -1740,7 +1747,7 @@ test("history: inline edits are reviewed, and the outcome is recorded", function
     assert(tracked(path) == nil)
     entry = assert(history_entries()[1])
     assert(entry.outcome == "applied", vim.inspect(entry))
-    assert(require("conduit.history").revert(entry))
+    assert(require("conduit.history").revert_entry(entry))
     assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "local a = 1")
     assert(assert(history_entries()[1]).outcome == "reverted")
     review_cleanup()
@@ -1760,17 +1767,17 @@ test("history: the agent's own changes to files are kept with their review outco
     assert(entry.outcome == "accepted" and entry.kept and entry.kept:find("+new", 1, true), vim.inspect(entry))
 
     -- Reverting from the history puts the file back, since nothing changed it since.
-    assert(require("conduit.history").revert(entry))
+    assert(require("conduit.history").revert_entry(entry))
     assert(vim.deep_equal(vim.fn.readfile(path), { "a", "old", "b" }))
 
     -- A created file that's rejected is recorded as such; reverting a gone file refuses.
-    local created = require("conduit.fs").canonical(vim.fn.tempname())
+    local created = require("conduit.fs").canonical_path(vim.fn.tempname())
     send(s, "disk-create " .. created)
     review.reject(created)
     entry = assert(history_entries()[1])
     assert(entry.created and entry.outcome == "rejected", vim.inspect(entry))
     local msgs = capture_notify(function()
-        assert(not require("conduit.history").revert(entry))
+        assert(not require("conduit.history").revert_entry(entry))
     end)
     assert(msgs[1] and msgs[1]:find("changed since", 1, true), vim.inspect(msgs))
     review_cleanup()
@@ -1808,12 +1815,14 @@ end)
 local sandbox = require("conduit.sandbox")
 
 test("sandbox: command lines split into parts, past wrappers and quotes", function()
-    local s = sandbox.split("FOO=1 env sudo rm -rf / && git status | sh; echo 'a && b' 2>&1 > out.txt")
+    local s = sandbox.split_command_line("FOO=1 env sudo rm -rf / && git status | sh; echo 'a && b' 2>&1 > out.txt")
     assert(vim.deep_equal(s.parts, { "sudo rm -rf /", "git status", "sh", "echo 'a && b' 2>&1 > out.txt" }))
     assert(vim.deep_equal(s.redirects, { "out.txt" }), vim.inspect(s.redirects))
     assert(not s.substitution)
-    assert(sandbox.split("echo $(id)").substitution and sandbox.split('echo "`id`"').substitution)
-    assert(not sandbox.split("echo '$(id)'").substitution, "single quotes don't substitute")
+    assert(
+        sandbox.split_command_line("echo $(id)").substitution and sandbox.split_command_line('echo "`id`"').substitution
+    )
+    assert(not sandbox.split_command_line("echo '$(id)'").substitution, "single quotes don't substitute")
 end)
 
 test("sandbox: the command policy allows, denies and asks", function()
@@ -1837,10 +1846,10 @@ test("sandbox: the command policy allows, denies and asks", function()
 end)
 
 test("sandbox: paths outside the roots are refused or asked about", function()
-    assert(sandbox.inside(vim.fn.getcwd() .. "/lua/conduit/init.lua"))
-    assert(sandbox.inside("lua/conduit/init.lua"), "relative to the cwd")
-    assert(not sandbox.inside("/etc/hosts"))
-    assert(not sandbox.inside(vim.fn.getcwd() .. "-other/x"), "a sibling with the same prefix isn't inside")
+    assert(sandbox.is_inside_roots(vim.fn.getcwd() .. "/lua/conduit/init.lua"))
+    assert(sandbox.is_inside_roots("lua/conduit/init.lua"), "relative to the cwd")
+    assert(not sandbox.is_inside_roots("/etc/hosts"))
+    assert(not sandbox.is_inside_roots(vim.fn.getcwd() .. "-other/x"), "a sibling with the same prefix isn't inside")
     assert(sandbox.check_paths({ "/etc/hosts" }) == "deny")
     local config = require("conduit.config").options
     config.sandbox.outside = "ask"
@@ -1951,7 +1960,7 @@ test("sandbox: sessions route the agent's own commands back through the policy",
         options.settings.sandbox.enabled == true and options.allowDangerouslySkipPermissions == false,
         vim.inspect(m)
     )
-    local root = require("conduit.fs").canonical(config.sandbox.roots[1])
+    local root = require("conduit.fs").canonical_path(config.sandbox.roots[1])
     assert(m.additionalRoots and m.additionalRoots[1] == root, vim.inspect(m))
 
     -- Per-agent session_meta merges over it; the sandbox off sends nothing.
@@ -1966,12 +1975,12 @@ test("sandbox: sessions route the agent's own commands back through the policy",
 end)
 
 test("sandbox: isolation keeps terminal commands to the roots and off the network", function()
-    local bwrap = sandbox.wrap_with({ "make" }, "bwrap", "/proj")
+    local bwrap = sandbox.wrap_for_backend({ "make" }, "bwrap", "/proj")
     assert(bwrap[1] == "bwrap" and vim.tbl_contains(bwrap, "--unshare-net"), vim.inspect(bwrap))
     assert(vim.deep_equal(vim.list_slice(bwrap, #bwrap - 3), { "--chdir", "/proj", "--", "make" }), vim.inspect(bwrap))
-    local profile = sandbox.profile({ "/proj" }, false)
+    local profile = sandbox.sandbox_exec_profile({ "/proj" }, false)
     assert(profile:find('(subpath "/proj")', 1, true) and profile:find("(deny network*)", 1, true), profile)
-    assert(not sandbox.profile({ "/proj" }, true):find("deny network", 1, true))
+    assert(not sandbox.sandbox_exec_profile({ "/proj" }, true):find("deny network", 1, true))
 
     if not sandbox.backend() then
         print("     (no OS sandbox here; skipping the live check)")
@@ -2040,7 +2049,7 @@ test("terminal: runs a command, reports output and exit code", function()
     assert(r.output.output == "a\nb\n" and r.output.truncated == false, vim.inspect(r.output))
     assert(r.output.exitStatus.exitCode == 3, vim.inspect(r.output))
     local term = assert(s.terminals[1])
-    assert(term:exit_text() == "exit code 3" and term.decision == "allowed", vim.inspect(term))
+    assert(term:exit_description() == "exit code 3" and term.decision == "allowed", vim.inspect(term))
 end)
 
 test("terminal: kill stops the command and keeps its output", function()
@@ -2050,13 +2059,13 @@ test("terminal: kill stops the command and keeps its output", function()
     )
     assert(r.wait.signal == "SIGTERM" and r.wait.exitCode == nil, vim.inspect(r.wait))
     assert(r.output.output == "started\n", vim.inspect(r.output))
-    assert(assert(s.terminals[1]):output() == "started\n")
+    assert(assert(s.terminals[1]):output_text() == "started\n")
 end)
 
 test("terminal: released terminals reject requests but keep their output", function()
     local s, r = run_term({ command = "echo", args = { "kept" } }, { "wait", "release", "output" })
     assert(r.output.code == -32602, vim.inspect(r.output))
-    assert(assert(s.terminals[1]):output() == "kept\n")
+    assert(assert(s.terminals[1]):output_text() == "kept\n")
 end)
 
 test("terminal: disabled terminals aren't advertised or run", function()
@@ -2078,7 +2087,7 @@ test("terminal: running commands are killed when the agent exits", function()
     local agent = extra_agent("termexit")
     local s = session("termexit")
     send(s, "term " .. vim.json.encode({ create = { command = "sleep", args = { "30" } } }))
-    local term = assert(agent:terminal("term-1"))
+    local term = assert(agent:find_terminal("term-1"))
     local pid = assert(term.proc).pid
     agent:stop()
     wait_for(function()
@@ -2093,10 +2102,10 @@ end)
 test("terminal: display terminals from tool call _meta keep their output", function()
     local s = session()
     send(s, "display")
-    local term = assert(s.agent:terminal("disp-1"))
-    assert(term:output():find("building\n", 1, true), term:output())
-    assert(term:exit_text() == "exit code 2", tostring(term:exit_text()))
-    local lines = require("conduit.terminal").display_lines(term:output())
+    local term = assert(s.agent:find_terminal("disp-1"))
+    assert(term:output_text():find("building\n", 1, true), term:output_text())
+    assert(term:exit_description() == "exit code 2", tostring(term:exit_description()))
+    local lines = require("conduit.terminal").display_lines(term:output_text())
     assert(vim.deep_equal(lines, { "building", "failed" }), vim.inspect(lines))
 end)
 
@@ -2194,7 +2203,7 @@ test("commands: inline commands are sent unwrapped with the selection, as an ans
     local job = assert(conduit.inline(2, 3, "/review naming"))
     wait_turn(job)
     assert(job.mode == "ask" and job.kind == "answer", vim.inspect({ job.mode, job.kind }))
-    local text = job:_display()
+    local text = job:_conversation_text()
     assert(text:find("ran review: naming (1 context)", 1, true), text)
     reset_sidebar()
 
@@ -2202,7 +2211,7 @@ test("commands: inline commands are sent unwrapped with the selection, as an ans
     conduit.inline(2, 3)
     local buf = vim.api.nvim_get_current_buf()
     assert(vim.bo[buf].filetype == "conduit_input")
-    assert(vim.deep_equal(names(require("conduit.commands").list(buf)), { "review", "compact" }))
+    assert(vim.deep_equal(names(require("conduit.commands").available_commands(buf)), { "review", "compact" }))
     vim.cmd.stopinsert()
     vim.api.nvim_win_close(0, true)
     vim.cmd("bwipeout!")
@@ -2319,10 +2328,10 @@ test("history: scoped to the buffer's entries, else the project's", function()
     local entries = { entry("/a"), entry("/b"), entry("/a") }
     assert(history.default_scope(entries, "/a") == "buffer")
     assert(history.default_scope(entries, "/c") == "project")
-    assert(#history.scoped(entries, "/a") == 2)
-    assert(#history.scoped(entries, "/c") == 3, "no entries for the buffer: everything")
-    assert(#history.scoped(entries, "/a", "project") == 3)
-    assert(#history.scoped(entries, "/c", "buffer") == 0)
+    assert(#history.entries_in_scope(entries, "/a") == 2)
+    assert(#history.entries_in_scope(entries, "/c") == 3, "no entries for the buffer: everything")
+    assert(#history.entries_in_scope(entries, "/a", "project") == 3)
+    assert(#history.entries_in_scope(entries, "/c", "buffer") == 0)
 end)
 
 test("api: accept and reject without changes in the buffer say so", function()
@@ -2341,7 +2350,7 @@ end)
 test("agent: requests after the agent exits fail cleanly", function()
     local agent = require("conduit.agent").new("mock", require("conduit.config").options.agents.mock)
     local err
-    agent:prompt("gone", {}, function(e)
+    agent:send_prompt("gone", {}, function(e)
         err = e
     end)
     assert(err == "mock is not running", err)
@@ -2356,19 +2365,19 @@ test("components: render overrides and mounts that redraw only on change", funct
             return { { p.label, "ConduitMuted" } }
         end,
     })
-    assert(component.text(component.render("TestChip", { label = "opus" })) == "opus")
+    assert(component.spans_text(component.render("TestChip", { label = "opus" })) == "opus")
     ui.components = {
         TestChip = function(props, builtin)
             return vim.list_extend({ { "[" } }, builtin(props))
         end,
     }
-    assert(component.text(component.render("TestChip", { label = "x" })) == "[x")
+    assert(component.spans_text(component.render("TestChip", { label = "x" })) == "[x")
     ui.components = {
         TestChip = function()
             error("boom")
         end,
     }
-    assert(component.text(component.render("TestChip", { label = "x" })) == "x")
+    assert(component.spans_text(component.render("TestChip", { label = "x" })) == "x")
     ui.components = {}
 
     local draws, label = 0, "a"
@@ -2400,7 +2409,7 @@ end)
 test("status: usage_update records context use for the session", function()
     local s = session()
     send(s, "hello")
-    local info = require("conduit.ui.status").of(s.agent, s.session_id)
+    local info = require("conduit.ui.status").session_status(s.agent, s.session_id)
     assert(info.context and info.context.percent == 42, vim.inspect(info.context))
     assert(info.model and info.effort and info.state == "ready", vim.inspect(info))
 end)

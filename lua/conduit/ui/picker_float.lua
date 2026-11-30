@@ -114,7 +114,7 @@ function M.open(opts)
     end
     for n = 1, 9 do
         map(tostring(n), function()
-            model:pick(n)
+            model:pick_nth(n)
         end, "Pick item " .. n)
     end
     map("<CR>", function()

@@ -23,7 +23,7 @@ end
 ---@param option conduit.Option
 ---@param count integer
 ---@return string?
-function M.step(option, count)
+function M.step_value(option, count)
     local n = #option.choices
     if n == 0 then
         return nil
@@ -44,7 +44,7 @@ end
 ---@param key string
 ---@return conduit.Option?
 function Model:find(key)
-    return options.find(self.get(), key)
+    return options.find_option(self.get(), key)
 end
 
 ---Move option `key` `count` steps (default 1; negative goes back).
@@ -57,7 +57,7 @@ function Model:cycle(key, count)
         vim.notify(("[conduit] the agent has no %s option"):format(key), vim.log.levels.WARN)
         return false
     end
-    local value = M.step(option, count or 1)
+    local value = M.step_value(option, count or 1)
     if value and value ~= option.current then
         self.apply(option, value)
     end
@@ -67,7 +67,7 @@ end
 ---@param key string
 ---@param value string
 ---@return boolean found
-function Model:set(key, value)
+function Model:set_value(key, value)
     local option = self:find(key)
     if not option then
         return false
@@ -108,7 +108,7 @@ function Model:open_picker(key)
     view.open({
         title = "Options",
         items = vim.tbl_map(function(o)
-            return { value = o, label = o.name, description = options.current_name(o) }
+            return { value = o, label = o.name, description = options.current_choice_name(o) }
         end, opts),
         on_pick = function(item)
             -- Open the value picker once this one has closed.

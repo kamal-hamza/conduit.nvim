@@ -64,6 +64,15 @@ end
 - `PascalCase` for class tables (`Agent`, `Chat`) and `UPPER_CASE` for
   constants (`PROTOCOL_VERSION`, `KEYS_HINT`).
 - Type names are namespaced: `conduit.Agent`, `conduit.InlineOpts`.
+- Function names say what the function does or returns, read at the call
+  site: `review.changed_files()`, not `review.list()`; `status.session_status()`,
+  not `status.of()`; `history.location_label(entry)`, not `history.where(entry)`.
+  A verb for actions (`flash_rows`, `jump_to_entry`), a noun for what's returned
+  (`input_hint`, `completion_items`), `is_`/`has_` for booleans. Sibling
+  functions must not be confusable (`inline.request` vs `inline.start_job`).
+  Exceptions: names other code calls by convention (blink.cmp's source methods,
+  `health.check`, the `SessionHandler` interface, `new`/`start`/`stop`/`open`/
+  `close`/`attach`), and small closures named by the function they sit in.
 - Neovim handles say what they are: `buf`, `win`, `ns`, `row` (0-based), `lnum`
   or `line1` (1-based). Never mix 0- and 1-based indices without a comment.
 
@@ -96,7 +105,7 @@ handle that's nil after the agent exits, an untyped field hiding a typo).
 - Async results use callbacks shaped `cb(err, result)`, where `err` is a
   `string?` for callers and an ACP/JSON-RPC error table (`{ code, message }`)
   at the transport layer. Convert at the boundary (`errmsg` in `agent.lua`).
-- Functions that can fail synchronously return `result, err` (`fs.read`).
+- Functions that can fail synchronously return `result, err` (`fs.read_text_file`).
 - Don't throw for expected failures (missing executable, agent exited, file not
   found). Return or report them. `error()`/`assert()` are for programmer
   errors and invariants.
@@ -109,7 +118,7 @@ handle that's nil after the agent exits, an untyped field hiding a typo).
   `vim.schedule` (or `vim.schedule_wrap`) before touching buffers, windows or
   options.
 - Use `vim.defer_fn` for debouncing and for "after the current event finishes"
-  work. Document why when the delay matters (see `mentions.attach`).
+  work. Document why when the delay matters (see `mentions.attach_completion`).
 - Never block the UI. `vim.system():wait()` is acceptable only with a short
   timeout and for cheap commands (`git ls-files`), and the result should be cached.
 
