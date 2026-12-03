@@ -765,6 +765,16 @@ test("prompt: opens under the range, above it near the bottom, else at the curso
     vim.cmd("bwipeout!")
 end)
 
+test("inline: wiping the buffer before an edit lands fails quietly", function()
+    local buf = inline_buf()
+    local job = assert(conduit.inline(2, 3, "uppercase it"))
+    vim.api.nvim_buf_delete(buf, { force = true })
+    local msgs = capture_notify(function()
+        wait_turn(job)
+    end)
+    assert(msgs[1] and msgs[1]:find("nothing to apply", 1, true), vim.inspect(msgs))
+end)
+
 test("inline: shows a spinner status and marks the range while running", function()
     local buf = inline_buf()
     vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "    local a = 1" })
@@ -1017,12 +1027,18 @@ end)
 test("terminal: honours cwd and env", function()
     local dir = vim.fn.resolve(vim.fn.tempname())
     vim.fn.mkdir(dir, "p")
-    local _, r = run_term({
-        command = "sh",
-        args = { "-c", 'printf "%s %s" "$CONDUIT_TEST" "$(pwd -P)"' },
-        cwd = dir,
-        env = { { name = "CONDUIT_TEST", value = "hi" } },
-    }, { "wait", "output" })
+    local r ---@type table<string, table>
+    -- Setting variables asks first.
+    with_select(function(items)
+        return items[1]
+    end, function()
+        _, r = run_term({
+            command = "sh",
+            args = { "-c", 'printf "%s %s" "$CONDUIT_TEST" "$(pwd -P)"' },
+            cwd = dir,
+            env = { { name = "CONDUIT_TEST", value = "hi" } },
+        }, { "wait", "output" })
+    end)
     assert(r.output.output == "hi " .. dir, vim.inspect(r.output))
 end)
 
@@ -1037,6 +1053,36 @@ test("terminal: output beyond the byte limit drops the oldest output", function(
     local _, r = run_term({ command = "printf", args = { "0123456789é" }, outputByteLimit = 3 }, { "wait", "output" })
     assert(r.output.truncated == true, vim.inspect(r.output))
     assert(r.output.output == "9é", vim.inspect(r.output))
+end)
+
+test("terminal: output isn't recopied on every chunk past the limit", function()
+    local Terminal = require("conduit.terminal")
+    local term = Terminal.new("t", { limit = 4 })
+    for _, data in ipairs({ "ab", "cd", "ef" }) do
+        term:append_output(data)
+    end
+    assert(#term.chunks == 3, "trimmed before twice the limit: " .. #term.chunks)
+    assert(term:output_text() == "cdef" and term.truncated, term:output_text())
+end)
+
+test("rpc: a failing handler doesn't hold back the messages after it", function()
+    local Rpc = require("conduit.rpc")
+    local got ---@type any
+    local rpc = setmetatable({
+        buf = "",
+        pending = {
+            [1] = function(_, result)
+                got = result
+            end,
+        },
+        opts = {
+            on_notification = function()
+                error("boom")
+            end,
+        },
+    }, Rpc)
+    rpc:_on_stdout('{"jsonrpc":"2.0","method":"x"}\n{"jsonrpc":"2.0","id":1,"result":7}\n')
+    assert(got == 7, "the response after the failing message was handled")
 end)
 
 test("terminal: missing executables are reported to the agent", function()
@@ -1278,6 +1324,30 @@ test("review: a write that lands before its tool call is rebuilt from the diff",
     assert(vim.deep_equal(file.baseline, { "a", "old", "b" }), vim.inspect(file.baseline))
     review.reject(path)
     assert(vim.deep_equal(vim.fn.readfile(path), { "a", "old", "b" }))
+    review_cleanup()
+end)
+
+test("review: a diff whose new text appears twice doesn't rebuild the baseline", function()
+    local path = review_file({ "x(2)", "x(1)" })
+    -- The agent's write landed before its tool call: line 2 already changed.
+    vim.fn.writefile({ "x(2)", "x(2)" }, path)
+    local handler = { cwd = vim.fn.getcwd() } ---@type any
+    review.on_update(handler, {
+        sessionUpdate = "tool_call",
+        toolCallId = "t",
+        kind = "edit",
+        status = "pending",
+        locations = { { path = path } },
+    })
+    review.on_update(handler, {
+        sessionUpdate = "tool_call_update",
+        toolCallId = "t",
+        status = "completed",
+        content = { { type = "diff", path = path, oldText = "x(1)", newText = "x(2)" } },
+    })
+    -- Undoing the first x(2) would put x(1) on line 1, a line the agent never touched.
+    review.reject(path)
+    assert(vim.deep_equal(vim.fn.readfile(path), { "x(2)", "x(2)" }), vim.inspect(vim.fn.readfile(path)))
     review_cleanup()
 end)
 
@@ -1865,6 +1935,46 @@ test("sandbox: paths outside the roots are refused or asked about", function()
     assert(got and got.message:find("blocked by the conduit sandbox", 1, true), vim.inspect(got))
 end)
 
+test("sandbox: paths from the agent never run through the shell", function()
+    local marker = vim.fn.tempname()
+    sandbox.check_paths({ "`touch " .. marker .. "`" })
+    assert(not vim.uv.fs_stat(marker), "a path in backticks ran a command")
+end)
+
+test("sandbox: a symlink above missing folders resolves to where it leads", function()
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir .. "/real", "p")
+    assert(vim.uv.fs_symlink(dir .. "/real", dir .. "/link"))
+    local fs = require("conduit.fs")
+    local want = vim.uv.fs_realpath(dir .. "/real") .. "/new/file"
+    assert(fs.canonical_path(dir .. "/link/new/file") == want, fs.canonical_path(dir .. "/link/new/file"))
+    vim.fn.delete(dir, "rf")
+end)
+
+test("sandbox: allowed commands can't run programs, write files or read outside", function()
+    local cmds = require("conduit.config").options.sandbox.commands
+    local deny = cmds.deny
+    cmds.deny = vim.deepcopy(require("conduit.config").defaults.sandbox.commands.deny)
+    for _, c in ipairs({ "cat <(rm -rf x)", "cat ~/.ssh/id_rsa", "cat ../../etc/hosts", "grep x < /etc/hosts" }) do
+        assert(sandbox.check_command(c) == "ask", c)
+    end
+    for _, c in ipairs({ "rg --pre ./x.sh y", "git diff --output=x", "git log -p --ext-diff" }) do
+        assert(sandbox.check_command(c) == "deny", c)
+    end
+    assert(sandbox.check_command("rg --pretty x lua/") == "allow", "--pretty isn't --pre")
+    assert(sandbox.check_command("git diff --no-ext-diff") == "allow")
+    cmds.deny = deny
+end)
+
+test("sandbox: terminals that set environment variables ask first", function()
+    local prompts = with_select(function(items)
+        return items[1]
+    end, function()
+        run_term({ command = "echo", args = { "hi" }, env = { { name = "X", value = "1" } } }, { "wait" })
+    end)
+    assert(prompts[1] and prompts[1]:find("sets environment variables", 1, true), vim.inspect(prompts))
+end)
+
 test("sandbox: permission requests are answered by the policy when it can", function()
     local config = require("conduit.config").options
     local cmds = config.sandbox.commands
@@ -2022,11 +2132,16 @@ test("sandbox: isolation.env = minimal keeps secrets out of commands", function(
     local config = require("conduit.config").options
     vim.env.CONDUIT_SECRET = "hunter2"
     config.sandbox.isolation.env = "minimal"
-    local _, r = run_term({
-        command = "sh",
-        args = { "-c", 'printf "[%s][%s]" "$CONDUIT_SECRET" "$EXTRA"' },
-        env = { { name = "EXTRA", value = "ok" } },
-    }, { "wait", "output" })
+    local r ---@type table<string, table>
+    with_select(function(items)
+        return items[1]
+    end, function()
+        _, r = run_term({
+            command = "sh",
+            args = { "-c", 'printf "[%s][%s]" "$CONDUIT_SECRET" "$EXTRA"' },
+            env = { { name = "EXTRA", value = "ok" } },
+        }, { "wait", "output" })
+    end)
     config.sandbox.isolation.env = "inherit"
     vim.env.CONDUIT_SECRET = nil
     assert(r.output.output == "[][ok]", vim.inspect(r.output))

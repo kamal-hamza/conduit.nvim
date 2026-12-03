@@ -100,34 +100,6 @@ function M.extmark(buf, ns, pos, opts, lines)
     }
 end
 
----A float's title or footer. Output is `conduit.Spans`.
----@param win fun(): integer?
----@param field "title"|"footer"
----@param pos? "left"|"center"|"right"
----@return conduit.Surface
-function M.float_title(win, field, pos)
-    local function set(chunks)
-        local w = win()
-        if not w or not vim.api.nvim_win_is_valid(w) then
-            return
-        end
-        local cfg = vim.api.nvim_win_get_config(w)
-        -- Titles and footers need a top/bottom border.
-        if cfg.border == nil or cfg.border == "none" or cfg.border == "" then
-            return
-        end
-        vim.api.nvim_win_set_config(w, { [field] = chunks, [field .. "_pos"] = pos or "left" })
-    end
-    return {
-        draw = function(spans)
-            set(M.chunks(spans))
-        end,
-        clear = function()
-            set("")
-        end,
-    }
-end
-
 ---The whole content of a scratch buffer. Output is a list of `conduit.Spans`,
 ---one per line; highlights are applied with extmarks in `ns`.
 ---@param buf integer

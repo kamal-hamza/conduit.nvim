@@ -64,18 +64,6 @@ function Model:cycle(key, count)
     return true
 end
 
----@param key string
----@param value string
----@return boolean found
-function Model:set_value(key, value)
-    local option = self:find(key)
-    if not option then
-        return false
-    end
-    self.apply(option, value)
-    return true
-end
-
 ---Pick a value for `key` (or an option first, then a value) in the keyboard picker.
 ---@param key? string
 function Model:open_picker(key)

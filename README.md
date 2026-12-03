@@ -180,8 +180,10 @@ conduit decides what the agent may do in three layers (`sandbox`):
    `|` and newlines, wrappers like `env`, `nohup` and `timeout` are looked
    through, and each part is matched against `sandbox.commands`: refused if any
    part matches `deny`, run without asking if every part matches `allow`,
-   otherwise `default` (`"ask"`). Command substitution (`$(...)`, backticks)
-   always asks. The policy answers both ACP terminal requests and the
+   otherwise `default` (`"ask"`). Command substitution (`$(...)`, backticks,
+   `<(...)`) always asks, and so do allowed commands that name a path outside
+   the roots (`cat ~/.ssh/id_rsa`) or ACP terminals that set environment
+   variables. The policy answers both ACP terminal requests and the
    permission requests of agents that run commands themselves (Claude Code's
    Bash tool, Codex), so a denied command is refused without a prompt and an
    allowed one runs without one. When it asks, the prompt says why.

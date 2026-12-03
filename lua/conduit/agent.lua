@@ -575,6 +575,10 @@ function Agent:_create_terminal(params, respond)
     if decision == "deny" then
         return refuse_request(reason or "denied")
     end
+    if decision == "allow" and type(params.env) == "table" and #params.env > 0 then
+        -- Variables like GIT_EXTERNAL_DIFF make allowed commands run other programs.
+        decision, reason = "ask", "sets environment variables"
+    end
     if unavailable == "ask" then
         -- No OS sandbox: even allowed commands need a yes, since nothing contains them.
         decision = "ask"

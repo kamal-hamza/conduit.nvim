@@ -124,10 +124,20 @@ function Terminal.sanitize_utf8(s)
     return table.concat(out)
 end
 
+---Keep only the newest `limit` bytes.
+function Terminal:_trim_output()
+    local all = table.concat(self.chunks)
+    if #all > self.limit then
+        all = drop_partial_utf8_prefix(all:sub(#all - self.limit + 1))
+        self.truncated = true
+    end
+    self.chunks, self.size = { all }, #all
+end
+
 ---@return string
 function Terminal:output_text()
-    if #self.chunks > 1 then
-        self.chunks = { table.concat(self.chunks) }
+    if #self.chunks > 1 or self.size > self.limit then
+        self:_trim_output()
     end
     return self.chunks[1] or ""
 end
@@ -146,10 +156,9 @@ function Terminal:append_output(data)
     end
     table.insert(self.chunks, data)
     self.size = self.size + #data
-    if self.size > self.limit then
-        local all = table.concat(self.chunks)
-        local kept = drop_partial_utf8_prefix(all:sub(#all - self.limit + 1))
-        self.chunks, self.size, self.truncated = { kept }, #kept, true
+    -- At twice the limit, so a chatty command isn't recopied on every chunk.
+    if self.size > 2 * self.limit then
+        self:_trim_output()
     end
     self:_notify_subscribers()
 end

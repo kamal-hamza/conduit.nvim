@@ -149,17 +149,6 @@ function M._compact(entries, max)
     pcall(vim.fn.writefile, keep, M.file_path())
 end
 
----The entry with `id`, if it's still in the history.
----@param id string
----@return conduit.HistoryEntry?
-function M.find_entry(id)
-    for _, entry in ipairs(M.load()) do
-        if entry.id == id then
-            return entry
-        end
-    end
-end
-
 ---@param job conduit.InlineJob
 ---@return table
 local function common_entry_fields(job)

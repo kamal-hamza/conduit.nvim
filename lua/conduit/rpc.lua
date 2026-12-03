@@ -1,4 +1,6 @@
 --- Newline-delimited JSON-RPC 2.0 over a child process' stdio.
+local log = require("conduit.log")
+
 ---@class conduit.Rpc
 ---@field proc vim.SystemObj
 ---@field next_id integer
@@ -118,7 +120,11 @@ function Rpc:_on_stdout(data)
         if line ~= "" then
             local ok, msg = decode(line)
             if ok and type(msg) == "table" then
-                self:_dispatch(msg)
+                -- A failing handler mustn't strand the lines after it until the agent writes again.
+                local handled, err = pcall(self._dispatch, self, msg)
+                if not handled then
+                    log.error("handling an agent message failed: " .. tostring(err))
+                end
             elseif self.opts.on_stderr then
                 -- Agents sometimes leak logs onto stdout; surface them as stderr.
                 self.opts.on_stderr(line)

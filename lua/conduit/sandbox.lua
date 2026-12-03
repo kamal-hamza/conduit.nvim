@@ -46,7 +46,8 @@ end
 ---@param cwd? string Base for relative paths
 ---@return string
 local function absolute_path(path, cwd)
-    path = vim.fn.expand(path) --[[@as string]]
+    -- Not vim.fn.expand(): it runs `backticks` in paths the agent sends.
+    path = vim.fs.normalize(path)
     if not vim.startswith(path, "/") and not path:match("^%a:[/\\]") then
         path = vim.fs.joinpath(cwd or vim.fn.getcwd(), path)
     end
@@ -146,7 +147,7 @@ function M.split_command_line(line)
         elseif c == "\\" then
             table.insert(cur, line:sub(i, i + 1))
             i = i + 1
-        elseif c == "`" or line:sub(i, i + 1) == "$(" then
+        elseif c == "`" or line:sub(i, i + 1) == "$(" or line:sub(i, i + 1) == "<(" or line:sub(i, i + 1) == ">(" then
             substitution = true
             table.insert(cur, c)
         elseif c == ";" or c == "\n" or c == "|" or c == "&" then
@@ -190,6 +191,19 @@ end
 -- Redirections that never touch a real file.
 local HARMLESS = { ["/dev/null"] = true, ["/dev/stdout"] = true, ["/dev/stderr"] = true }
 
+---The first path argument of `part` outside the roots, e.g. `~/.ssh/id_rsa` in `cat ~/.ssh/id_rsa`.
+---@param part string
+---@param cwd? string
+---@return string?
+local function outside_path_arg(part, cwd)
+    for word in part:gmatch("%S+") do
+        local path = word:gsub("^%-%-?[%w-]+=", ""):gsub("^[<>]+", ""):gsub("^['\"]", ""):gsub("['\"]$", "")
+        if (path:find("^[/~]") or path:find("%.%.")) and not HARMLESS[path] and not M.is_inside_roots(path, cwd) then
+            return path
+        end
+    end
+end
+
 ---Decide on a command line (or several lines of one script).
 ---@param command string|string[]
 ---@param cwd? string
@@ -225,6 +239,12 @@ function M.check_command(command, cwd)
         if not first_matching_pattern(part, policy.allow) then
             local default = policy.default or "ask"
             return default, default ~= "allow" and ("`%s` isn't in sandbox.commands.allow"):format(part) or nil
+        end
+        -- Allowed commands still mustn't read what fs/* requests can't.
+        local outside = outside_path_arg(part, cwd)
+        if outside then
+            return policy.default == "deny" and "deny" or "ask",
+                ("`%s` reads %s, outside the project"):format(part, vim.fn.fnamemodify(outside, ":~"))
         end
     end
     return "allow"

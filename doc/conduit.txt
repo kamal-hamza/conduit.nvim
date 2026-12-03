@@ -236,8 +236,12 @@ A command line is split at `&&`, `||`, `;`, `|`, `&` and newlines, wrappers
 leading `VAR=value` assignments are looked through, and each part is matched
 against `sandbox.commands` (Lua patterns): refused if any part matches `deny`,
 run without asking if every part matches `allow`, otherwise `default` ("ask",
-"allow" or "deny"). Command substitution always asks. Setting `allow` or
-`deny` replaces the default list.
+"allow" or "deny"). Command substitution (`$(...)`, backticks, `<(...)`)
+always asks, and so do allowed commands that name a path outside the roots
+(`cat ~/.ssh/id_rsa`) and ACP terminals that set environment variables. The
+default `deny` list also refuses flags that make allowed commands run programs
+or write files (`rg --pre`, `git diff --output`, `--ext-diff`). Setting `allow`
+or `deny` replaces the default list.
 
 The policy answers ACP `terminal/create` requests and the permission requests
 of agents that run commands themselves (Claude Code, Codex): a denied command

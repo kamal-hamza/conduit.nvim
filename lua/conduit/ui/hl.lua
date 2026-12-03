@@ -173,21 +173,4 @@ function M.key_hint_chunks(hints)
     return chunks
 end
 
----Echo `hints` as a list, for `g?`.
----@param title string
----@param hints [string, string][]
-function M.echo_keys(title, hints)
-    local width = 0
-    for _, hint in ipairs(hints) do
-        width = math.max(width, vim.fn.strdisplaywidth(hint[1]))
-    end
-    local chunks = { { title .. "\n", "ConduitAgent" } } ---@type conduit.Chunks
-    for _, hint in ipairs(hints) do
-        local pad = (" "):rep(width - vim.fn.strdisplaywidth(hint[1]))
-        table.insert(chunks, { "  " .. hint[1] .. pad, "ConduitHintKey" })
-        table.insert(chunks, { "  " .. hint[2] .. "\n", "ConduitHintDesc" })
-    end
-    vim.api.nvim_echo(chunks, false, {})
-end
-
 return M

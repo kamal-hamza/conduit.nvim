@@ -317,7 +317,7 @@ function Job:_on_turn_done(err)
         return vim.notify("[conduit] inline request cancelled", vim.log.levels.INFO)
     elseif err then
         return vim.notify("[conduit] inline request failed: " .. err, vim.log.levels.ERROR)
-    elseif (vim.b[self.buf].conduit_writes or 0) ~= self.writes then
+    elseif vim.api.nvim_buf_is_valid(self.buf) and (vim.b[self.buf].conduit_writes or 0) ~= self.writes then
         return vim.notify("[conduit] the agent edited the file directly; not applying its reply", vim.log.levels.WARN)
     elseif not first or not last or vim.trim(self.text) == "" then
         if #self.tool_order > 0 then

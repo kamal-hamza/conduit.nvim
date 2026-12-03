@@ -428,7 +428,8 @@ local function rebuild_baseline(file, tool)
                 end
             elseif d.oldText ~= d.newText then
                 local s, e = text:find(new, 1, true)
-                if s and e then
+                -- Only when the new text is there once: undoing another copy would corrupt the file.
+                if s and e and not text:find(new, e + 1, true) then
                     text = text:sub(1, s - 1) .. strip_trailing_newline(d.oldText) .. text:sub(e + 1)
                     rebuilt = true
                 end
@@ -825,22 +826,6 @@ function M.open_qf()
     end
     vim.fn.setqflist({}, " ", { title = "conduit review", items = items })
     vim.cmd("botright copen")
-end
-
----How many files changed for `handler` are waiting for review.
----@param handler conduit.SessionHandler
----@return integer
-function M.pending_count(handler)
-    local n = 0
-    for _, file in ipairs(M.changed_files()) do
-        for _, src in pairs(file.sources) do
-            if src.handler == handler then
-                n = n + 1
-                break
-            end
-        end
-    end
-    return n
 end
 
 ---Forget everything (tests). Files are left as they are.

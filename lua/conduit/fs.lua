@@ -4,18 +4,26 @@ local M = {}
 
 ---Normalized path with symlinks resolved: Neovim names buffers by their real
 ---path, while agents may send one through a symlink (e.g. macOS's /var). A
----file that doesn't exist yet resolves through its directory, so it keeps the
----same name once it's created.
+---path that doesn't exist yet resolves through its nearest existing parent, so
+---it keeps the same name once it's created, and a symlink above missing
+---folders can't hide where it leads.
 ---@param path string
 ---@return string
 function M.canonical_path(path)
     path = vim.fs.normalize(path)
-    local real = vim.uv.fs_realpath(path)
-    if real then
-        return real
+    local dir, rest = path, {} ---@type string, string[]
+    while true do
+        local real = vim.uv.fs_realpath(dir)
+        if real then
+            return #rest == 0 and real or vim.fs.joinpath(real, unpack(rest))
+        end
+        local parent = vim.fs.dirname(dir)
+        if parent == dir then
+            return path
+        end
+        table.insert(rest, 1, vim.fs.basename(dir))
+        dir = parent
     end
-    local dir = vim.uv.fs_realpath(vim.fs.dirname(path))
-    return dir and vim.fs.joinpath(dir, vim.fs.basename(path)) or path
 end
 local canonical = M.canonical_path
 

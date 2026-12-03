@@ -180,6 +180,10 @@ M.defaults = {
                 "^git push%s.*%-f%f[%s%z]",
                 "^git reset%s+%-%-hard",
                 "^git clean%s+%-%a*f",
+                -- Flags that make allowed commands run programs or write files.
+                "^rg%s.*%-%-pre%f[=%s%z]",
+                "^git%s.*%-%-output%f[=%s%z]",
+                "^git%s.*%-%-ext%-diff",
                 -- Piping into a shell (`curl ... | sh`).
                 "^sh$",
                 "^bash$",
