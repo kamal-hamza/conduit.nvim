@@ -1,6 +1,9 @@
 --- The status model: agent, model, effort, mode, state and context use for an
 --- agent session, and change notifications (the inline prompt title and the
 --- history read from here).
+local log = require("conduit.log")
+local options = require("conduit.options")
+
 local M = {}
 
 ---@class conduit.Usage ACP `usage_update`
@@ -49,7 +52,7 @@ function M.emit_change()
             local ok, err = pcall(fn)
             if not ok then
                 listeners[id] = nil
-                require("conduit.log").warn("status listener failed: " .. tostring(err))
+                log.warn("status listener failed: " .. tostring(err))
             end
         end
         -- Statusline plugins (lualine, ...) can refresh on this.
@@ -78,7 +81,6 @@ end
 ---@param state? string Overrides the state ("working", "loading", ...)
 ---@return conduit.StatusInfo
 function M.session_status(agent, sid, state)
-    local options = require("conduit.options")
     local opts = sid and agent:get_options(sid) or {}
     local info = {
         agent = agent.name,

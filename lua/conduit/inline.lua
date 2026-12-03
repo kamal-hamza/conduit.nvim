@@ -4,8 +4,19 @@
 --- they're ready (as hunks to review); answers stream into the sidebar, which
 --- never takes focus. Each request runs in its own session and is kept in the
 --- history.
+local agents = require("conduit.agents")
+local commands = require("conduit.commands")
 local config = require("conduit.config")
+local history = require("conduit.history")
 local hl = require("conduit.ui.hl")
+local mentions = require("conduit.mentions")
+local options = require("conduit.options")
+local permission = require("conduit.ui.permission")
+local prompt = require("conduit.ui.prompt")
+local review = require("conduit.review")
+local sandbox = require("conduit.sandbox")
+local sidebar = require("conduit.ui.sidebar")
+local spinner = require("conduit.ui.spinner")
 
 local M = {}
 
@@ -105,7 +116,6 @@ end
 
 ---Show the spinner above the range, and the phase in the sidebar while it shows this job.
 function Job:_render_progress()
-    local sidebar = require("conduit.ui.sidebar")
     if sidebar.source.job == self then
         sidebar.render_winbar()
     end
@@ -156,7 +166,7 @@ end
 ---The reply is an explanation: show it in the sidebar, without taking focus.
 function Job:_show_answer()
     self.kind = "answer"
-    require("conduit.ui.sidebar").show({ job = self })
+    sidebar.show({ job = self })
 end
 
 ---The window showing the code, if any.
@@ -196,7 +206,7 @@ function Job:on_update(update)
         if self.kind == "answer" then
             self:_set_phase("writing…")
             if not self.detached then
-                require("conduit.ui.sidebar").redraw_if_showing(self)
+                sidebar.redraw_if_showing(self)
             end
         elseif self.kind == "edit" then
             -- Completed lines inside the code block streamed so far.
@@ -218,7 +228,6 @@ end
 ---@param respond fun(err: table?, result: any)
 ---@param reason? string Why the sandbox is asking
 function Job:request_permission(params, respond, reason)
-    local permission = require("conduit.ui.permission")
     local call = params.toolCall or {}
     permission.ask(
         self.agent.name,
@@ -257,7 +266,7 @@ function Job:_send_turn(text, request, extra)
     self.text = ""
     M.jobs[self] = true
     table.insert(self.history, { role = "user", text = request })
-    local blocks = require("conduit.mentions").prompt_blocks(request, self.agent, { buf = self.buf })
+    local blocks = mentions.prompt_blocks(request, self.agent, { buf = self.buf })
     blocks[1] = { type = "text", text = text }
     vim.list_extend(blocks, extra or {})
     self.agent:send_prompt(assert(self.session_id), blocks, function(err, result)
@@ -293,19 +302,17 @@ function Job:_on_turn_done(err)
         end
         self:_set_phase(nil)
         self:_clear_progress()
-        require("conduit.history").record_answer(self)
+        history.record_answer(self)
         if self.detached then
             return self:close()
         end
-        require("conduit.ui.sidebar").redraw_if_showing(self)
+        sidebar.redraw_if_showing(self)
         return
     end
 
     -- Edit (or nothing at all): apply and finish.
     local first, last = self:_selection_rows()
     self:_end_session()
-    local review = require("conduit.review")
-    local history = require("conduit.history")
     if self.cancelled then
         return vim.notify("[conduit] inline request cancelled", vim.log.levels.INFO)
     elseif err then
@@ -375,7 +382,7 @@ end
 
 ---Replace the range with the last code block of the answer.
 function Job:apply_last_code_block()
-    local code = require("conduit.ui.sidebar").last_code_block(self:_conversation_text())
+    local code = sidebar.last_code_block(self:_conversation_text())
     local first, last = self:_selection_rows()
     if self.cleaned then
         return vim.notify("[conduit] that request is over", vim.log.levels.WARN)
@@ -384,16 +391,11 @@ function Job:apply_last_code_block()
     elseif not first or not last then
         return vim.notify("[conduit] the original lines are gone", vim.log.levels.WARN)
     end
-    local review = require("conduit.review")
     local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, code)
     vim.api.nvim_buf_set_extmark(self.buf, ns, first + #code - 1, 0, { id = self.marks.last })
-    require("conduit.history").record_outcome(
-        self,
-        path and "pending" or "applied",
-        { first = first, old = old, new = code }
-    )
+    history.record_outcome(self, path and "pending" or "applied", { first = first, old = old, new = code })
     if path then
         review.link_history_entry(path, self.history_id)
         review.refresh_file(path)
@@ -413,7 +415,7 @@ function Job:follow_up(question)
         self.prior = self:_conversation_text() .. ("\n\n---\n\n**You:** %s\n\n"):format(text)
         self.text = ""
         self:_send_turn(text, text)
-        require("conduit.ui.sidebar").redraw_if_showing(self)
+        sidebar.redraw_if_showing(self)
         self:_set_phase("thinking…")
     end
     if question then
@@ -424,7 +426,7 @@ function Job:follow_up(question)
     if win and first and last and vim.api.nvim_get_current_win() == win then
         anchor = { win = win, first = first, last = last }
     end
-    require("conduit.ui.prompt").open({
+    prompt.open({
         title = "Follow up",
         agent = self.agent.name,
         anchor = anchor,
@@ -454,7 +456,6 @@ function M.options_for_new_request(agent)
     if not agent then
         return {}
     end
-    local options = require("conduit.options")
     local list = vim.deepcopy(agent.last_options)
     local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
     for key, value in pairs(defaults) do
@@ -507,7 +508,7 @@ function M.start_job(opts)
         end)),
         cwd = vim.fn.getcwd(),
     }, Job)
-    self.spinner = require("conduit.ui.spinner").new(function()
+    self.spinner = spinner.new(function()
         self:_render_progress()
     end)
     self.marks = {
@@ -529,18 +530,18 @@ function M.start_job(opts)
     path = path ~= "" and path or "[No Name]"
     local ft = vim.bo[buf].filetype
     local code = table.concat(lines, "\n")
-    local prompt, extra
+    local text, extra
     if opts.continues then
         self.mode = "ask"
         self.prior = (opts.continues.text or "") .. ("\n\n---\n\n**You:** %s\n\n"):format(opts.instruction)
-        prompt = PROMPTS.ask
+        text = PROMPTS.ask
             .. CONTINUE:format(opts.continues.text or "")
             .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
-    elseif require("conduit.commands").split_command(opts.instruction) then
+    elseif commands.split_command(opts.instruction) then
         -- An agent command only runs when the prompt starts with it, so send it
         -- unwrapped with the selection attached, and show the result as an answer.
         self.mode = "ask"
-        prompt = opts.instruction
+        text = opts.instruction
         extra = {
             {
                 type = "text",
@@ -555,7 +556,7 @@ function M.start_job(opts)
             },
         }
     else
-        prompt = PROMPTS[self.mode] .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
+        text = PROMPTS[self.mode] .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
     end
 
     if opts.continues then
@@ -580,7 +581,7 @@ function M.start_job(opts)
                     return fail_start(serr)
                 end
                 self:_set_phase("thinking…")
-                self:_send_turn(prompt, opts.instruction, extra)
+                self:_send_turn(text, opts.instruction, extra)
             end,
             vim.tbl_extend("force", config.options.inline.options, opts.options or {}),
             { mcp = config.options.inline.mcp_servers }
@@ -594,11 +595,10 @@ end
 ---@param entry conduit.HistoryEntry
 ---@param question? string Prompted for when omitted
 function M.follow_up_entry(entry, question)
-    local buf = require("conduit.history").load_entry_buf(entry)
+    local buf = history.load_entry_buf(entry)
     if not buf then
         return vim.notify("[conduit] that entry's file is gone", vim.log.levels.WARN)
     end
-    local agents = require("conduit.agents")
     local agent = agents.get_or_create(entry.agent or agents.inline_name())
     if not agent then
         return
@@ -611,7 +611,7 @@ function M.follow_up_entry(entry, question)
         M.start_job({
             agent = agent,
             buf = buf,
-            win = win ~= -1 and win or require("conduit.ui.sidebar").find_code_window(),
+            win = win ~= -1 and win or sidebar.find_code_window(),
             line1 = entry.line1,
             line2 = entry.line2,
             instruction = text,
@@ -622,7 +622,7 @@ function M.follow_up_entry(entry, question)
     if question then
         return run(question)
     end
-    require("conduit.ui.prompt").open({
+    prompt.open({
         title = "Follow up",
         agent = agent.name,
         commands = function()
@@ -646,8 +646,6 @@ function M.request(line1, line2, instruction, mode)
         vim.notify("[conduit] make requests from a file, not the sidebar (f follows up)", vim.log.levels.INFO)
         return nil
     end
-    local agents = require("conduit.agents")
-    local prompt = require("conduit.ui.prompt")
     local agent_name = agents.inline_name()
     ---@param text string
     ---@param chosen? conduit.InlineMode
@@ -696,8 +694,6 @@ end
 ---@param key? string Option id or category (`model`, `effort`, `mode`, ...)
 ---@param value? string
 function M.set_default_option(key, value)
-    local agents = require("conduit.agents")
-    local options = require("conduit.options")
     local agent = agents.get_or_create(agents.inline_name())
     if not agent then
         return
@@ -712,7 +708,7 @@ function M.set_default_option(key, value)
     ---@param option conduit.Option
     ---@param v string
     local function set_default(option, v)
-        local err = require("conduit.sandbox").check_option(option, v)
+        local err = sandbox.check_option(option, v)
         if err then
             return vim.notify("[conduit] " .. err, vim.log.levels.WARN)
         end

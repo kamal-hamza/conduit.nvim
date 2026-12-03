@@ -5,6 +5,7 @@
 --- the baseline forward, rejecting puts the baseline's lines back.
 local config = require("conduit.config")
 local fs = require("conduit.fs")
+local history = require("conduit.history")
 
 local M = {}
 
@@ -209,6 +210,7 @@ local function notify_review_changed(file)
     vim.api.nvim_exec_autocmds("User", { pattern = "ConduitReviewChanged", data = { path = file.path } })
 end
 
+-- Required on use: conduit.ui.review requires this module.
 local function review_ui()
     return require("conduit.ui.review")
 end
@@ -231,7 +233,6 @@ end
 ---@param file conduit.ReviewFile
 ---@param handler? conduit.SessionHandler
 local function record_pending(file, handler)
-    local history = require("conduit.history")
     local diff = net_diff(file)
     if file.history_id then
         return history.patch_entry(
@@ -257,7 +258,7 @@ local function forget_file(file)
     if file.history_id then
         local kept = net_diff(file)
         local outcome = kept == "" and "rejected" or file.outcomes.rejected and "partial" or "accepted"
-        require("conduit.history").patch_entry(file.history_id, { outcome = outcome, kept = kept })
+        history.patch_entry(file.history_id, { outcome = outcome, kept = kept })
     end
     M.files[file.path] = nil
     local buf = fs.find_buf(file.path)

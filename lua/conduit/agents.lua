@@ -1,5 +1,6 @@
 --- The running agents, by name: one `conduit.Agent` (one subprocess) per
 --- configured agent, created on first use and reused by every request after.
+local Agent = require("conduit.agent")
 local config = require("conduit.config")
 
 local M = {}
@@ -26,7 +27,7 @@ function M.get_or_create(name)
             vim.notify(("[conduit] unknown agent %q"):format(name), vim.log.levels.ERROR)
             return nil
         end
-        M.all[name] = require("conduit.agent").new(name, spec)
+        M.all[name] = Agent.new(name, spec)
     end
     return M.all[name]
 end

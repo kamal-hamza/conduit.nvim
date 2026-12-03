@@ -2,6 +2,7 @@
 --- `mcpServers` list sent with session/new, load, resume and fork. conduit never
 --- runs these servers itself; the agent does.
 --- Spec: https://agentclientprotocol.com/protocol/session-setup#mcp-servers
+local config = require("conduit.config")
 local log = require("conduit.log")
 
 local M = {}
@@ -51,7 +52,7 @@ end
 ---@param spec { mcp_servers?: conduit.McpServers }
 ---@return table<string, conduit.McpServer|false>
 function M.configured_servers(spec)
-    local global = require("conduit.config").options.mcp_servers
+    local global = config.options.mcp_servers
     return vim.tbl_extend("force", index_by_name(global), index_by_name(spec.mcp_servers))
 end
 

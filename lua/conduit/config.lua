@@ -1,5 +1,7 @@
 local M = {}
 
+M.version = "0.2.0"
+
 ---@class conduit.AgentSpec
 ---@field cmd string Executable to launch
 ---@field args? string[] Arguments passed to `cmd`

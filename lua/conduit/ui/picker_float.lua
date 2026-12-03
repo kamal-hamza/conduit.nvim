@@ -2,7 +2,9 @@
 --- `j`/`k` move, `1`-`9` pick directly, `/` filters, `<CR>` confirms,
 --- `<Esc>`/`q` cancel.
 local component = require("conduit.ui.component")
+local help_float = require("conduit.ui.help_float")
 local hl = require("conduit.ui.hl")
+local picker_model = require("conduit.ui.headless.picker")
 local surface = require("conduit.ui.surface")
 
 local M = {}
@@ -38,7 +40,7 @@ function M.open(opts)
             vim.api.nvim_set_current_win(origin)
         end
     end
-    model = require("conduit.ui.headless.picker").new({
+    model = picker_model.new({
         items = opts.items,
         title = opts.title,
         current = opts.current,
@@ -133,7 +135,7 @@ function M.open(opts)
         end)
     end, "Filter")
     map("g?", function()
-        require("conduit.ui.help_float").open("conduit picker", HELP)
+        help_float.open("conduit picker", HELP)
     end, "Show keys")
     vim.api.nvim_create_autocmd("WinLeave", {
         buffer = buf,

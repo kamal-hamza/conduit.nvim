@@ -1,6 +1,11 @@
 --- The review overlay in a file's buffer: the agent's lines highlighted, the
 --- lines it removed shown as virtual lines, and buffer-local keys to move between
 --- hunks and accept or reject them. Owned by `conduit.review`.
+local config = require("conduit.config")
+local fs = require("conduit.fs")
+local hl = require("conduit.ui.hl")
+local review = require("conduit.review")
+
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("conduit.review")
@@ -24,14 +29,14 @@ local pending = {} ---@type table<integer, true?>
 
 ---@return conduit.ReviewKeys
 local function review_keys()
-    return require("conduit.config").options.review.keys or {}
+    return config.options.review.keys or {}
 end
 
 ---@param buf integer
 ---@return string?
 local function buf_review_path(buf)
     local name = vim.api.nvim_buf_get_name(buf)
-    return name ~= "" and require("conduit.fs").canonical_path(name) or nil
+    return name ~= "" and fs.canonical_path(name) or nil
 end
 
 ---Lines as virtual lines, padded so the highlight reads as whole lines.
@@ -103,7 +108,7 @@ end
 ---@return conduit.ReviewHunk[]
 local function buf_hunks(buf)
     local path = buf_review_path(buf)
-    local file = path and require("conduit.review").files[path]
+    local file = path and review.files[path]
     return file and file.hunks or {}
 end
 
@@ -132,7 +137,6 @@ end
 function M.act_on_hunk(action, whole)
     local buf = vim.api.nvim_get_current_buf()
     local path = buf_review_path(buf)
-    local review = require("conduit.review")
     if not path or not review.files[path] then
         return vim.notify("[conduit] nothing to review in this buffer", vim.log.levels.INFO)
     end
@@ -206,7 +210,7 @@ end
 ---@param buf integer
 ---@param file conduit.ReviewFile
 function M.attach(buf, file)
-    require("conduit.ui.hl").setup()
+    hl.setup()
     if not attached[buf] then
         vim.api.nvim_buf_call(buf, function()
             map_review_keys(buf)
@@ -224,7 +228,7 @@ function M.attach(buf, file)
                     pending[buf] = nil
                     local path = vim.api.nvim_buf_is_valid(buf) and buf_review_path(buf)
                     if path then
-                        require("conduit.review").refresh_file(path)
+                        review.refresh_file(path)
                     end
                 end, DEBOUNCE_MS)
             end,

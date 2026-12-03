@@ -3,7 +3,11 @@
 --- explanations go; edits happen in the file itself. It never takes focus on
 --- its own (`:Conduit answer` or `<C-w>` gets you in).
 local config = require("conduit.config")
+local help_float = require("conduit.ui.help_float")
+local history = require("conduit.history")
 local hl = require("conduit.ui.hl")
+local render = require("conduit.ui.render")
+local surface = require("conduit.ui.surface")
 
 ---@class conduit.SidebarSource
 ---@field job? conduit.InlineJob A live inline request
@@ -48,7 +52,7 @@ local function source_text()
     if src.job then
         return src.job:_conversation_text()
     elseif src.entry then
-        return require("conduit.history").entry_markdown(src.entry)
+        return history.entry_markdown(src.entry)
     end
     return ""
 end
@@ -58,7 +62,7 @@ end
 local function answer_entries()
     return vim.tbl_filter(function(e)
         return e.kind == "answer"
-    end, require("conduit.history").load())
+    end, history.load())
 end
 
 ---Step `count` answers back (positive) or forward through the history.
@@ -94,6 +98,7 @@ local function map_keys(buf)
         if src.job then
             src.job:follow_up()
         elseif src.entry then
+            -- Required on use: conduit.inline requires this module.
             require("conduit.inline").follow_up_entry(src.entry)
         end
     end, "follow up")
@@ -108,9 +113,10 @@ local function map_keys(buf)
         local src = M.source
         local origin = M.find_code_window()
         if src.job then
+            -- Required on use: conduit.inline requires this module.
             require("conduit.inline").jump_to_job(src.job, origin)
         elseif src.entry then
-            require("conduit.history").jump_to_entry(src.entry, origin)
+            history.jump_to_entry(src.entry, origin)
         end
     end, "go to the request")
     map("<C-c>", function()
@@ -125,10 +131,11 @@ local function map_keys(buf)
         step_answers(-vim.v.count1)
     end, "newer answer")
     map("gh", function()
+        -- Required on use: conduit.ui.history_float requires this module.
         require("conduit.ui.history_float").open()
     end, "browse the history")
     map("g?", function()
-        require("conduit.ui.help_float").open("conduit sidebar", HELP)
+        help_float.open("conduit sidebar", HELP)
     end, "show keys")
 end
 
@@ -146,7 +153,7 @@ local function ensure_buf()
     pcall(vim.api.nvim_buf_set_name, buf, "conduit://answer")
     vim.diagnostic.enable(false, { bufnr = buf })
     map_keys(buf)
-    require("conduit.ui.render").attach_markview(buf)
+    render.attach_markview(buf)
     M.buf = buf
     return buf
 end
@@ -222,7 +229,7 @@ function M.render_winbar()
     end
     spans[#spans + 1] = { "%=", raw = true }
     spans[#spans + 1] = { "g? keys ", "ConduitMuted" }
-    vim.wo[assert(M.win)].winbar = require("conduit.ui.surface").statusline(spans)
+    vim.wo[assert(M.win)].winbar = surface.statusline(spans)
 end
 
 ---Put the current text in the buffer. Follows the end while the sidebar isn't focused.
@@ -235,7 +242,7 @@ function M.render_text()
     vim.bo[buf].modifiable = true
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
     vim.bo[buf].modifiable = false
-    require("conduit.ui.render").schedule_rerender(buf)
+    render.schedule_rerender(buf)
     local win = M.win
     if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() ~= win then
         local job = M.source.job

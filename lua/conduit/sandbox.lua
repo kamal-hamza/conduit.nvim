@@ -16,6 +16,7 @@
 --- conduit runs.
 local config = require("conduit.config")
 local fs = require("conduit.fs")
+local permission = require("conduit.ui.permission")
 
 local M = {}
 
@@ -270,7 +271,7 @@ function M.check_tool(call, cwd)
             return decision, reason
         end
     end
-    local info = require("conduit.ui.permission").describe_tool_call(call)
+    local info = permission.describe_tool_call(call)
     if info.command then
         return M.check_command(info.command, cwd)
     end

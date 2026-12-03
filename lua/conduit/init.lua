@@ -1,16 +1,16 @@
 ---@class conduit.Api
 local M = {}
 
-M.version = "0.2.0"
-
+local agents = require("conduit.agents")
 local config = require("conduit.config")
+local history = require("conduit.history")
+local history_float = require("conduit.ui.history_float")
 local inline = require("conduit.inline")
 local review = require("conduit.review")
-local history = require("conduit.history")
 local sandbox = require("conduit.sandbox")
-local agents = require("conduit.agents")
 local sidebar = require("conduit.ui.sidebar")
-local history_float = require("conduit.ui.history_float")
+
+M.version = config.version
 
 -- init settings for plugin and use
 -- defaults if needed
@@ -75,7 +75,6 @@ end
 ---review on or off (`action = "toggle"`).
 ---@param action? "toggle"
 function M.review(action)
-    local review = review
     if action == "toggle" then
         review.toggle()
     else
@@ -86,7 +85,6 @@ end
 ---Accept the agent's changes to the current file, or to every file.
 ---@param all? boolean
 function M.accept(all)
-    local review = review
     if all then
         review.accept_all()
     else
@@ -97,7 +95,6 @@ end
 ---Reject the agent's changes to the current file, or to every file.
 ---@param all? boolean
 function M.reject(all)
-    local review = review
     if all then
         review.reject_all()
     else

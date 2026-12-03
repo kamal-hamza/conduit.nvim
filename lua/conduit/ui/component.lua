@@ -6,6 +6,10 @@
 ---
 --- Users can replace or add components with `ui.components`:
 --- `components = { Chip = function(props, builtin) return builtin(props) end }`.
+local config = require("conduit.config")
+local log = require("conduit.log")
+local status = require("conduit.ui.status")
+
 local M = {}
 
 ---A run of text with an optional highlight group.
@@ -40,10 +44,11 @@ end
 function M.render(name, props)
     props = props or {}
     if not registry.Chip then
+        -- Required on use: conduit.ui.components requires this module.
         require("conduit.ui.components")
     end
     local spec = registry[name]
-    local override = (require("conduit.config").options.ui.components or {})[name]
+    local override = (config.options.ui.components or {})[name]
     if override then
         local builtin = spec and spec.render or function()
             return {}
@@ -52,7 +57,7 @@ function M.render(name, props)
         if ok and type(out) == "table" then
             return out
         end
-        require("conduit.log").warn(("ui.components.%s failed: %s"):format(name, tostring(out)))
+        log.warn(("ui.components.%s failed: %s"):format(name, tostring(out)))
     end
     if not spec then
         error(("unknown component %q"):format(name))
@@ -117,7 +122,7 @@ Mount.__index = Mount
 ---@return conduit.Mount
 function M.mount(surface, name, props)
     local self = setmetatable({ name = name, surface = surface, props = props }, Mount)
-    self.sub = require("conduit.ui.status").subscribe(function()
+    self.sub = status.subscribe(function()
         self:update()
     end)
     self:update()
@@ -148,7 +153,7 @@ end
 
 function Mount:unmount()
     if self.sub then
-        require("conduit.ui.status").unsubscribe(self.sub)
+        status.unsubscribe(self.sub)
         self.sub = nil
     end
     if self.surface.clear and (not self.surface.valid or self.surface.valid()) then

@@ -1,5 +1,7 @@
 --- Highlight groups and small helpers shared by conduit's floats and inline
 --- decorations: window borders, title badges and key hints.
+local config = require("conduit.config")
+
 local M = {}
 
 ---@type table<string, vim.api.keyset.highlight>
@@ -81,7 +83,7 @@ local GLYPHS = {
 ---@param name string
 ---@return string
 function M.glyph(name)
-    local icons = require("conduit.config").options.ui.icons
+    local icons = config.options.ui.icons
     if icons == false then
         return GLYPHS.ascii[name] or ""
     elseif icons == "nerd" then
@@ -122,7 +124,7 @@ local NO_TITLE = { [""] = true, none = true, shadow = true }
 ---the user's 'winborder', else rounded.
 ---@return string|string[]|nil
 function M.border()
-    local border = require("conduit.config").options.ui.border
+    local border = config.options.ui.border
     if border then
         return border
     end
@@ -132,7 +134,7 @@ end
 ---Border for content floats (history list, help): none unless `ui.border` is set.
 ---@return string|string[]
 function M.content_border()
-    return require("conduit.config").options.ui.border or "none"
+    return config.options.ui.border or "none"
 end
 
 ---Width of an inline prompt shown over `win`: `ui.inline.width` clamped to the
@@ -140,7 +142,7 @@ end
 ---@param win integer
 ---@return integer
 function M.prompt_width(win)
-    local limits = require("conduit.config").options.ui.inline.width
+    local limits = config.options.ui.inline.width
     local avail = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) - 4 or vim.o.columns
     local width = math.max(limits.min, math.min(limits.max, avail))
     return math.max(1, math.min(width, vim.o.columns - 4))

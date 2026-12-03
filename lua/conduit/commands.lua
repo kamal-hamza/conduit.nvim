@@ -2,6 +2,8 @@
 --- `available_commands_update`; running one is just sending a prompt that
 --- starts with `/name`. This module completes them at the start of a prompt
 --- buffer and shows the command's input hint as ghost text.
+local hl = require("conduit.ui.hl")
+
 local M = {}
 
 local ns = vim.api.nvim_create_namespace("conduit.commands")
@@ -117,7 +119,7 @@ end
 ---@param buf integer
 ---@param source fun(): conduit.Command[]
 function M.attach_source(buf, source)
-    require("conduit.ui.hl").setup()
+    hl.setup()
     sources[buf] = source
     vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "TextChangedP" }, {
         buffer = buf,

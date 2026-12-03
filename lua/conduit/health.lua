@@ -1,3 +1,9 @@
+local config = require("conduit.config")
+local history = require("conduit.history")
+local log = require("conduit.log")
+local mcp = require("conduit.mcp")
+local sandbox = require("conduit.sandbox")
+
 local M = {}
 
 function M.check()
@@ -15,7 +21,7 @@ function M.check()
         vim.health.warn("treesitter `markdown` parser not found: answers in the sidebar won't be highlighted")
     end
 
-    local options = require("conduit.config").options
+    local options = config.options
     vim.health.start("conduit.nvim: agents")
     for name, spec in vim.spairs(options.agents) do
         local cmdline = table.concat({ spec.cmd, unpack(spec.args or {}) }, " ")
@@ -26,10 +32,9 @@ function M.check()
         end
     end
 
-    local agents = package.loaded["conduit.agents"] and require("conduit.agents").all or {}
+    local agents = package.loaded["conduit.agents"] and package.loaded["conduit.agents"].all or {}
 
     vim.health.start("conduit.nvim: MCP servers")
-    local mcp = require("conduit.mcp")
     local any_server = false
     for name, spec in vim.spairs(options.agents) do
         local agent = agents[name]
@@ -85,16 +90,15 @@ function M.check()
         vim.health.info("Start an agent to see whether it accepts images and embedded context")
     end
 
-    vim.health.info("History: " .. require("conduit.history").file_path())
-    vim.health.info("Log file: " .. require("conduit.log").path)
+    vim.health.info("History: " .. history.file_path())
+    vim.health.info("Log file: " .. log.path)
 
     vim.health.start("conduit.nvim: sandbox")
-    local sandbox = require("conduit.sandbox")
     local scfg = options.sandbox
     if not sandbox.enabled() then
         vim.health.warn("The sandbox is off (`sandbox.enabled`): agents may touch any file and run any command")
     else
-        for _, line in ipairs(require("conduit.sandbox").describe()) do
+        for _, line in ipairs(sandbox.describe()) do
             vim.health.info(line)
         end
         if scfg.isolation.enabled then

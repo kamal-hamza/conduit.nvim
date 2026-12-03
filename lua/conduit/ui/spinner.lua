@@ -1,4 +1,6 @@
 --- An animated progress indicator: a timer that calls back with each frame.
+local config = require("conduit.config")
+
 local M = {}
 
 local INTERVAL = 80
@@ -15,7 +17,7 @@ Spinner.__index = Spinner
 ---@return conduit.Spinner
 function M.new(on_frame)
     return setmetatable({
-        frames = require("conduit.config").options.ui.spinner,
+        frames = config.options.ui.spinner,
         index = 1,
         on_frame = on_frame,
     }, Spinner)

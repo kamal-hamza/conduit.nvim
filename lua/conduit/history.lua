@@ -7,7 +7,9 @@
 --- line is a whole entry or a patch to one (`{ id, outcome }`, `{ id, removed }`),
 --- merged on load and compacted when the file grows past twice the cap.
 local config = require("conduit.config")
+local fs = require("conduit.fs")
 local log = require("conduit.log")
+local status = require("conduit.ui.status")
 
 local M = {}
 
@@ -161,7 +163,7 @@ end
 ---@param job conduit.InlineJob
 ---@return table
 local function common_entry_fields(job)
-    local status = job.session_id and require("conduit.ui.status").session_status(job.agent, job.session_id) or nil
+    local session = job.session_id and status.session_status(job.agent, job.session_id) or nil
     local first, last = job:_selection_rows()
     local name = vim.api.nvim_buf_is_valid(job.buf) and vim.api.nvim_buf_get_name(job.buf) or ""
     local request = job.history[1]
@@ -173,8 +175,8 @@ local function common_entry_fields(job)
         line2 = (last or first or job.line2 - 1) + 1,
         prompt = request and request.text or "",
         agent = job.agent.name,
-        model = status and status.model,
-        effort = status and status.effort,
+        model = session and session.model,
+        effort = session and session.effort,
     }
 end
 
@@ -266,7 +268,7 @@ end
 ---@param path string
 ---@return string?
 local function current_text(path)
-    local buf = require("conduit.fs").find_buf(path)
+    local buf = fs.find_buf(path)
     if buf then
         local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
         return vim.bo[buf].eol and text .. "\n" or text
@@ -380,7 +382,6 @@ end
 ---@param text string
 ---@return boolean ok
 local function write_file_text(path, text)
-    local fs = require("conduit.fs")
     local buf = fs.find_buf(path)
     if buf then
         local lines = vim.split(text, "\n", { plain = true })
@@ -407,7 +408,6 @@ end
 ---@param entry conduit.HistoryEntry
 ---@return boolean reverted
 local function revert_change(entry)
-    local fs = require("conduit.fs")
     if entry.deleted_file then
         if not entry.before then
             vim.notify("[conduit] the file was too large to keep; restore it with git", vim.log.levels.WARN)
@@ -449,8 +449,9 @@ function M.revert_entry(entry)
             return false
         end
         -- A change still under review is done with.
+        -- Required on use: conduit.review requires this module.
         local review = require("conduit.review")
-        local file = review.files[require("conduit.fs").canonical_path(entry.file)] ---@type conduit.ReviewFile?
+        local file = review.files[fs.canonical_path(entry.file)] ---@type conduit.ReviewFile?
         if file then
             review.refresh_file(entry.file)
         end

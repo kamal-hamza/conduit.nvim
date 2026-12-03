@@ -3,8 +3,12 @@
 --- `<Tab>` switches between this buffer and the project, `<CR>` shows the entry
 --- in the sidebar, `gf` jumps, `f` follows up, `r` re-runs, `u` reverts, `dd` deletes.
 local component = require("conduit.ui.component")
+local help_float = require("conduit.ui.help_float")
 local history = require("conduit.history")
+local history_model = require("conduit.ui.headless.history")
 local hl = require("conduit.ui.hl")
+local inline = require("conduit.inline")
+local sidebar = require("conduit.ui.sidebar")
 local surface = require("conduit.ui.surface")
 
 local M = {}
@@ -139,7 +143,7 @@ local function open_view(model, origin)
         map(lhs, close, "Close")
     end
     map("g?", function()
-        require("conduit.ui.help_float").open("conduit history", HELP)
+        help_float.open("conduit history", HELP)
     end, "Show keys")
     vim.api.nvim_create_autocmd("WinLeave", {
         buffer = buf,
@@ -161,24 +165,19 @@ end
 function M.actions(origin)
     return {
         show = function(entry)
-            require("conduit.ui.sidebar").show({ entry = entry })
+            sidebar.show({ entry = entry })
         end,
         jump = function(entry)
             history.jump_to_entry(entry, origin)
         end,
         follow_up = function(entry)
-            require("conduit.inline").follow_up_entry(entry)
+            inline.follow_up_entry(entry)
         end,
         rerun = function(entry)
             history.jump_to_entry(entry, origin)
             local buf = vim.api.nvim_win_get_buf(origin)
             local last = math.min(entry.line2, vim.api.nvim_buf_line_count(buf))
-            require("conduit.inline").request(
-                math.min(entry.line1, last),
-                last,
-                entry.prompt,
-                entry.kind == "edit" and "edit" or "ask"
-            )
+            inline.request(math.min(entry.line1, last), last, entry.prompt, entry.kind == "edit" and "edit" or "ask")
         end,
         revert = function(entry)
             return history.revert_entry(entry)
@@ -195,7 +194,7 @@ end
 function M.open(opts)
     hl.setup()
     local origin = vim.api.nvim_get_current_win()
-    local model = require("conduit.ui.headless.history").new({
+    local model = history_model.new({
         entries = history.load(),
         file = vim.api.nvim_buf_get_name(0),
         scope = opts and opts.scope,

@@ -5,6 +5,7 @@
 --- and how spawned commands run (see `conduit.sandbox`).
 --- Spec: https://agentclientprotocol.com/protocol/terminals
 local config = require("conduit.config")
+local sandbox = require("conduit.sandbox")
 
 local uv = vim.uv
 
@@ -323,7 +324,7 @@ function Terminal.spawn(id, params, cwd, opts)
             extra[var.name] = tostring(var.value or "")
         end
     end
-    local env, clear_env = require("conduit.sandbox").command_env(extra)
+    local env, clear_env = sandbox.command_env(extra)
 
     local term = Terminal.new(id, {
         session_id = params.sessionId,

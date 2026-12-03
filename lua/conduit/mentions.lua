@@ -3,6 +3,7 @@
 --- popup) and turns mentions into ACP content blocks when sending.
 local commands = require("conduit.commands")
 local config = require("conduit.config")
+local fs = require("conduit.fs")
 
 local M = {}
 
@@ -615,7 +616,7 @@ local function mention_block(mention, caps, ctx, warnings)
     if stat and stat.size > M.max_embed_bytes then
         return link
     end
-    local read = require("conduit.fs").read_text_file({ path = abs })
+    local read = fs.read_text_file({ path = abs })
     if not read or read.content:find("\0", 1, true) then
         -- Missing or binary.
         return link

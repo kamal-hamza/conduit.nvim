@@ -1,6 +1,7 @@
 --- The `HelpFloat` view: `g?` lists the keys of the current surface. Driven by
 --- a headless help model; `/` filters, `q`/`<Esc>` close.
 local component = require("conduit.ui.component")
+local help_model = require("conduit.ui.headless.help")
 local hl = require("conduit.ui.hl")
 local surface = require("conduit.ui.surface")
 
@@ -20,7 +21,7 @@ function M.open(title, keys)
     if M.current and vim.api.nvim_win_is_valid(M.current.win) then
         vim.api.nvim_win_close(M.current.win, true)
     end
-    local model = require("conduit.ui.headless.help").new(title, keys)
+    local model = help_model.new(title, keys)
     local origin = vim.api.nvim_get_current_win()
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "wipe"

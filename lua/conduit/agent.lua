@@ -2,11 +2,15 @@
 --- Spec: https://agentclientprotocol.com
 local Rpc = require("conduit.rpc")
 local Terminal = require("conduit.terminal")
+local config = require("conduit.config")
+local fs = require("conduit.fs")
 local log = require("conduit.log")
 local mcp = require("conduit.mcp")
 local options = require("conduit.options")
+local permission = require("conduit.ui.permission")
 local review = require("conduit.review")
 local sandbox = require("conduit.sandbox")
+local status = require("conduit.ui.status")
 
 local PROTOCOL_VERSION = 1
 local AUTH_REQUIRED = -32000
@@ -128,12 +132,12 @@ function Agent:start(cb)
         protocolVersion = PROTOCOL_VERSION,
         clientCapabilities = {
             fs = { readTextFile = true, writeTextFile = true },
-            terminal = require("conduit.config").options.terminal.enabled,
+            terminal = config.options.terminal.enabled,
             -- Display terminals: agents that run commands themselves (Claude,
             -- Codex) report their output in tool call `_meta` instead.
             _meta = { terminal_output = true, terminal_output_delta = true },
         },
-        clientInfo = { name = "conduit.nvim", version = require("conduit").version },
+        clientInfo = { name = "conduit.nvim", version = config.version },
     }, function(e, result)
         if e then
             rpc:stop()
@@ -290,7 +294,7 @@ function Agent:_store_options(sid, opts)
     if #opts > 0 then
         self.last_options = opts
     end
-    require("conduit.ui.status").emit_change()
+    status.emit_change()
 end
 
 ---@param sid string
@@ -333,7 +337,7 @@ function Agent:set_option(sid, id, value, cb)
             self:_store_options(sid, options.from_config_options(result.configOptions))
         else
             option.current = value
-            require("conduit.ui.status").emit_change()
+            status.emit_change()
         end
         cb(nil)
     end)
@@ -417,7 +421,7 @@ function Agent:_on_request(method, params, respond)
     if method == "fs/read_text_file" then
         local path = tostring(params.path)
         self:_guard_paths({ path }, "read " .. vim.fn.fnamemodify(path, ":~:."), respond, function()
-            local result, err = require("conduit.fs").read_text_file(params)
+            local result, err = fs.read_text_file(params)
             respond(err, result)
         end)
     elseif method == "fs/write_text_file" then
@@ -427,7 +431,7 @@ function Agent:_on_request(method, params, respond)
             if session then
                 review.before_write(session, params.path)
             end
-            local result, err = require("conduit.fs").write_text_file(params)
+            local result, err = fs.write_text_file(params)
             if session and not err then
                 review.after_write(params.path)
             end
@@ -454,7 +458,7 @@ end
 function Agent:_handle_permission_request(session, params, respond)
     local call = params.toolCall or {}
     local known = session.tools and session.tools[call.toolCallId]
-    local merged = require("conduit.ui.permission").merge_tool_call(known, call)
+    local merged = permission.merge_tool_call(known, call)
     local decision, reason = sandbox.check_tool(merged, session.cwd)
     local id = type(call.toolCallId) == "string" and call.toolCallId or ""
     local option = decision ~= "ask" and sandbox.permission_option_for(params.options, decision) or nil
@@ -494,7 +498,7 @@ end
 ---@param params table
 ---@param respond fun(err: table?, result: any)
 function Agent:_handle_terminal_request(method, params, respond)
-    if not require("conduit.config").options.terminal.enabled then
+    if not config.options.terminal.enabled then
         return respond({ code = -32601, message = "Method not found: " .. method })
     end
     local sid = params.sessionId
@@ -508,8 +512,8 @@ function Agent:_handle_terminal_request(method, params, respond)
     if method == "terminal/output" then
         respond(nil, term:acp_output())
     elseif method == "terminal/wait_for_exit" then
-        term:wait_for_exit(function(status)
-            respond(nil, { exitCode = status.exitCode, signal = status.signal })
+        term:wait_for_exit(function(exit)
+            respond(nil, { exitCode = exit.exitCode, signal = exit.signal })
         end)
     elseif method == "terminal/kill" then
         term:kill()
@@ -642,10 +646,10 @@ function Agent:_on_notification(method, params)
         if update.sessionUpdate == "config_option_update" then
             self:_store_options(sid, options.from_config_options(update.configOptions or {}))
         elseif update.sessionUpdate == "usage_update" then
-            local usage = require("conduit.ui.status").parse_usage(update)
+            local usage = status.parse_usage(update)
             if usage then
                 self.usage[sid] = usage
-                require("conduit.ui.status").emit_change()
+                status.emit_change()
             end
         elseif update.sessionUpdate == "available_commands_update" then
             local list = type(update.availableCommands) == "table" and update.availableCommands or {}
@@ -655,7 +659,7 @@ function Agent:_on_notification(method, params)
             local mode = options.find_option(self:get_options(sid), "mode")
             if mode then
                 mode.current = update.currentModeId
-                require("conduit.ui.status").emit_change()
+                status.emit_change()
             end
         end
         if type(update._meta) == "table" then

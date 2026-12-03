@@ -1,6 +1,13 @@
 --- A small floating prompt with `@` mention completion, used instead of
 --- vim.ui.input for inline requests.
+local commands = require("conduit.commands")
+local component = require("conduit.ui.component")
+local help_float = require("conduit.ui.help_float")
 local hl = require("conduit.ui.hl")
+local mentions = require("conduit.mentions")
+local options = require("conduit.options")
+local options_model = require("conduit.ui.headless.options")
+local surface = require("conduit.ui.surface")
 
 local M = {}
 
@@ -110,7 +117,7 @@ function M.open(opts)
     vim.bo[buf].filetype = "conduit_input"
     vim.diagnostic.enable(false, { bufnr = buf })
     pcall(vim.treesitter.start, buf, "markdown")
-    require("conduit.mentions").attach_completion(buf, { commands = opts.commands })
+    mentions.attach_completion(buf, { commands = opts.commands })
 
     local mode = opts.mode
 
@@ -118,7 +125,7 @@ function M.open(opts)
     ---@return conduit.InlineMode?
     local function effective_mode()
         local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-        if mode and opts.commands and require("conduit.commands").split_command(first) then
+        if mode and opts.commands and commands.split_command(first) then
             -- Agent commands run as-is and answer in a float (see `inline.run`).
             return "ask"
         end
@@ -144,14 +151,13 @@ function M.open(opts)
 
     ---@return conduit.Chunks
     local function title_chunks()
-        local options = require("conduit.options")
         local list = options_with_overrides()
         local function current_choice(key)
             local option = options.find_option(list, key)
             return option and option.current and options.current_choice_name(option) or nil
         end
         local shown = effective_mode()
-        local spans = require("conduit.ui.component").render("PromptTitle", {
+        local spans = component.render("PromptTitle", {
             agent = opts.agent,
             mode = shown and mode_names[shown],
             mode_hl = shown and mode_hl[shown],
@@ -159,7 +165,7 @@ function M.open(opts)
             effort = current_choice("thought_level"),
             range = opts.title,
         })
-        return require("conduit.ui.surface").chunks(spans)
+        return surface.chunks(spans)
     end
 
     local help = { { "<CR>", "send (accepts a completion first)" }, { "<S-CR>", "new line" } }
@@ -294,7 +300,7 @@ function M.open(opts)
             end
             local insert = vim.api.nvim_get_mode().mode:sub(1, 1) == "i"
             vim.cmd.stopinsert()
-            require("conduit.ui.headless.options")
+            options_model
                 .new(options_with_overrides, function(option, value)
                     overrides[option.id] = value
                     if vim.api.nvim_win_is_valid(win) then
@@ -309,7 +315,7 @@ function M.open(opts)
         end, "request options")
     end
     map("n", "g?", function()
-        require("conduit.ui.help_float").open("conduit prompt", help)
+        help_float.open("conduit prompt", help)
     end, "show keys")
     map("i", "<C-c>", function()
         vim.cmd.stopinsert()

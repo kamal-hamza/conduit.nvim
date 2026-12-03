@@ -1,3 +1,5 @@
+local config = require("conduit.config")
+
 local M = {}
 
 M.path = vim.fs.joinpath(vim.fn.stdpath("log") --[[@as string]], "conduit.log")
@@ -12,7 +14,7 @@ function M.log(level, msg)
         f:write(("[%s] %s %s\n"):format(os.date("%F %T"), names[level + 1] or "?", msg))
         f:close()
     end
-    if level >= require("conduit.config").options.log_level then
+    if level >= config.options.log_level then
         vim.notify("[conduit] " .. msg, level)
     end
 end
