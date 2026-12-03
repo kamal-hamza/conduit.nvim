@@ -5,6 +5,7 @@
 local config = require("conduit.config")
 local help_float = require("conduit.ui.help_float")
 local history = require("conduit.history")
+local history_view = require("conduit.history.view")
 local hl = require("conduit.ui.hl")
 local render = require("conduit.ui.render")
 local surface = require("conduit.ui.surface")
@@ -52,7 +53,7 @@ local function source_text()
     if src.job then
         return src.job:_conversation_text()
     elseif src.entry then
-        return history.entry_markdown(src.entry)
+        return history_view.entry_markdown(src.entry)
     end
     return ""
 end
@@ -116,7 +117,7 @@ local function map_keys(buf)
             -- Required on use: conduit.inline requires this module.
             require("conduit.inline").jump_to_job(src.job, origin)
         elseif src.entry then
-            history.jump_to_entry(src.entry, origin)
+            history_view.jump_to_entry(src.entry, origin)
         end
     end, "go to the request")
     map("<C-c>", function()

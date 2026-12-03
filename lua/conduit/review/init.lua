@@ -6,6 +6,7 @@
 local config = require("conduit.config")
 local fs = require("conduit.fs")
 local history = require("conduit.history")
+local review_lines = require("conduit.review.lines")
 
 local M = {}
 
@@ -36,34 +37,18 @@ local M = {}
 ---@field history_id? string The file's entry in the history
 ---@field outcomes table<string, true> What was done to its hunks: accepted, rejected
 
----A tool call as far as review cares: what it touches and how it's going.
----@class conduit.ReviewTool
----@field handler conduit.SessionHandler
----@field id string
----@field kind? string
----@field status? string
----@field content? table[]
----@field locations? table[]
----@field paths table<string, true> Canonical paths already snapshotted for it
-
 ---@type table<string, conduit.ReviewFile>
 M.files = {}
-
--- Tool calls in flight, by key.
----@type table<string, conduit.ReviewTool>
-local tools = {}
 
 -- Short ids for handlers, so tool call keys are strings.
 local handler_ids = setmetatable({}, { __mode = "k" }) ---@type table<conduit.SessionHandler, integer>
 local handler_count = 0
 
-local EDIT_KINDS = { edit = true, delete = true, move = true } ---@type table<string, true?>
-local DONE = { completed = true, failed = true } ---@type table<string, true?>
-
+---Key for a source in `file.sources` and for tool calls in flight: "<handler id>/<id>".
 ---@param handler conduit.SessionHandler
 ---@param id string
 ---@return string
-local function tool_key(handler, id)
+function M.source_key(handler, id)
     local hid = handler_ids[handler]
     if not hid then
         handler_count = handler_count + 1
@@ -96,91 +81,14 @@ function M.toggle()
     return opts.enabled
 end
 
----@param text string
----@return string[] lines, boolean eol
-local function split_lines(text)
-    local lines = vim.split(text, "\n", { plain = true })
-    local eol = #lines > 1 and lines[#lines] == ""
-    if eol then
-        table.remove(lines)
-    end
-    return lines, eol
-end
-
----@param lines string[]
----@return string
-local function join_lines(lines)
-    return #lines == 0 and "" or table.concat(lines, "\n") .. "\n"
-end
-
----@param path string
----@return string[]? lines, boolean eol Nil when the file can't be read
-local function read_disk(path)
-    local f = io.open(path, "rb")
-    if not f then
-        return nil, false
-    end
-    local text = f:read("*a") or ""
-    f:close()
-    -- An empty file reads as one empty line, like an empty buffer.
-    if text == "" then
-        return { "" }, false
-    end
-    return split_lines(text)
-end
-
----@param path string
----@param lines string[]
----@param eol boolean
----@return boolean ok
-local function write_disk(path, lines, eol)
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    local f = io.open(path, "wb")
-    if not f then
-        return false
-    end
-    f:write(table.concat(lines, "\n") .. (eol and "\n" or ""))
-    f:close()
-    return true
-end
-
----@param buf integer
----@return string[]
-local function buf_lines(buf)
-    return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-end
-
----Write a buffer back to its file, as the agent's own writes do.
----@param buf integer
-local function write_buf_to_disk(buf)
-    pcall(vim.api.nvim_buf_call, buf, function()
-        vim.cmd("silent write!")
-    end)
-end
-
----The file's text now: its buffer when that's what it shows, else the disk.
----@param file conduit.ReviewFile
----@return string[] lines, boolean exists, integer? buf
-local function current_lines(file)
-    local buf = fs.find_buf(file.path)
-    if buf and not file.conflict and not file.gone then
-        return buf_lines(buf), true, buf
-    end
-    local lines = read_disk(file.path)
-    if lines then
-        return lines, true, nil
-    end
-    return {}, false, nil
-end
-
 ---@param file conduit.ReviewFile
 ---@return conduit.ReviewHunk[]
 local function compute_hunks(file)
-    local lines, exists = current_lines(file)
+    local lines, exists = review_lines.current_lines(file)
     file.exists = exists
     local diff_fn = vim.text.diff or rawget(vim, "diff")
-    local a = file.existed and join_lines(file.baseline) or ""
-    local b = exists and join_lines(lines) or ""
+    local a = file.existed and review_lines.join_lines(file.baseline) or ""
+    local b = exists and review_lines.join_lines(lines) or ""
     if a == b then
         return {}
     end
@@ -219,9 +127,9 @@ end
 ---@param file conduit.ReviewFile
 ---@return string
 local function net_diff(file)
-    local lines, exists = current_lines(file)
-    local a = file.existed and join_lines(file.original) or ""
-    local b = exists and join_lines(lines) or ""
+    local lines, exists = review_lines.current_lines(file)
+    local a = file.existed and review_lines.join_lines(file.original) or ""
+    local b = exists and review_lines.join_lines(lines) or ""
     if a == b then
         return ""
     end
@@ -232,7 +140,7 @@ end
 ---Record (or update) the file's entry in the history, while its changes wait for review.
 ---@param file conduit.ReviewFile
 ---@param handler? conduit.SessionHandler
-local function record_pending(file, handler)
+function M.record_pending(file, handler)
     local diff = net_diff(file)
     if file.history_id then
         return history.patch_entry(
@@ -245,7 +153,7 @@ local function record_pending(file, handler)
     file.history_id = history.record_change({
         file = file.path,
         diff = diff,
-        before = file.existed and join_lines(file.original) or nil,
+        before = file.existed and review_lines.join_lines(file.original) or nil,
         created = not file.existed,
         deleted_file = file.existed and not file.exists,
         prompt = h and h.history and h.history[1] and h.history[1].text or nil,
@@ -313,7 +221,7 @@ end
 ---@param src? conduit.ReviewSource
 ---@param pending? boolean The source is a tool call that's still running
 ---@return conduit.ReviewFile
-local function snapshot_file(path, src, pending)
+function M.snapshot_file(path, src, pending)
     path = fs.canonical_path(path)
     local file = M.files[path] ---@type conduit.ReviewFile?
     if not file then
@@ -329,117 +237,26 @@ local function snapshot_file(path, src, pending)
             original = {},
             outcomes = {},
         }
-        local lines, exists, buf = current_lines(file)
+        local lines, exists, buf = review_lines.current_lines(file)
         file.existed, file.exists, file.baseline = exists, exists, lines
         file.original = vim.deepcopy(lines)
         if buf then
             file.eol = vim.bo[buf].eol
         elseif exists then
-            local _, eol = read_disk(path)
+            local _, eol = review_lines.read_disk(path)
             file.eol = eol
         end
         M.files[path] = file
         watch_buffers()
     end
     if src then
-        local key = tool_key(src.handler, src.id)
+        local key = M.source_key(src.handler, src.id)
         file.sources[key] = src
         if pending then
             file.pending[key] = true
         end
     end
     return file
-end
-
----@param handler conduit.SessionHandler
----@param path string
----@return string
-local function absolute_canonical_path(handler, path)
-    if not vim.startswith(path, "/") and not path:match("^%a:[/\\]") then
-        path = vim.fs.joinpath(handler.cwd or vim.fn.getcwd(), path)
-    end
-    return fs.canonical_path(path)
-end
-
----Paths a tool call touches: its locations and diffs.
----@param tool conduit.ReviewTool
----@return string[]
-local function tool_paths(tool)
-    local out = {} ---@type string[]
-    for _, loc in ipairs(type(tool.locations) == "table" and tool.locations or {}) do
-        if type(loc) == "table" and type(loc.path) == "string" and loc.path ~= "" then
-            table.insert(out, absolute_canonical_path(tool.handler, loc.path))
-        end
-    end
-    for _, item in ipairs(type(tool.content) == "table" and tool.content or {}) do
-        if type(item) == "table" and item.type == "diff" and type(item.path) == "string" then
-            table.insert(out, absolute_canonical_path(tool.handler, item.path))
-        end
-    end
-    return out
-end
-
----@param tool conduit.ReviewTool
----@return boolean
-local function is_edit_tool(tool)
-    if tool.kind and EDIT_KINDS[tool.kind] then
-        return true
-    end
-    for _, item in ipairs(type(tool.content) == "table" and tool.content or {}) do
-        if type(item) == "table" and item.type == "diff" then
-            return true
-        end
-    end
-    return false
-end
-
----@param text string
----@return string
-local function strip_trailing_newline(text)
-    return (text:gsub("\n$", ""))
-end
-
----The baseline was taken after the agent wrote the file (it can write before
----its tool call reaches us). Rebuild it by undoing the call's reported diffs on
----the current text.
----@param file conduit.ReviewFile
----@param tool conduit.ReviewTool
----@return boolean rebuilt
-local function rebuild_baseline(file, tool)
-    local lines = current_lines(file)
-    local text = table.concat(lines, "\n")
-    local rebuilt = false
-    local content = type(tool.content) == "table" and tool.content or {}
-    for i = #content, 1, -1 do
-        local d = content[i]
-        if
-            type(d) == "table"
-            and d.type == "diff"
-            and type(d.path) == "string"
-            and type(d.newText) == "string"
-            and absolute_canonical_path(tool.handler, d.path) == file.path
-        then
-            local new = strip_trailing_newline(d.newText)
-            if type(d.oldText) ~= "string" then
-                -- The call created the file.
-                if text == new then
-                    file.existed, file.baseline = false, {}
-                    return true
-                end
-            elseif d.oldText ~= d.newText then
-                local s, e = text:find(new, 1, true)
-                -- Only when the new text is there once: undoing another copy would corrupt the file.
-                if s and e and not text:find(new, e + 1, true) then
-                    text = text:sub(1, s - 1) .. strip_trailing_newline(d.oldText) .. text:sub(e + 1)
-                    rebuilt = true
-                end
-            end
-        end
-    end
-    if rebuilt then
-        file.baseline = split_lines(text .. "\n")
-    end
-    return rebuilt
 end
 
 ---Bring the buffer up to date with the disk after the agent wrote the file.
@@ -452,12 +269,12 @@ local function sync_buf_from_disk(file)
     if not buf then
         return
     end
-    local disk = read_disk(file.path)
+    local disk = review_lines.read_disk(file.path)
     if not disk then
         file.gone = true
         return
     end
-    if vim.deep_equal(buf_lines(buf), disk) then
+    if vim.deep_equal(review_lines.buf_lines(buf), disk) then
         return
     end
     if vim.bo[buf].modified then
@@ -482,7 +299,8 @@ end
 ---Recompute a file's hunks and redraw it. Files left with nothing to review
 ---(and no running tool calls) are dropped.
 ---@param path string
----@param opts? { sync?: boolean, tool?: conduit.ReviewTool } `sync`: the agent may have written the disk
+---@param opts? { sync?: boolean, rebuild?: fun(file: conduit.ReviewFile): boolean } `sync`: the agent may have
+---written the disk; `rebuild`: fix the baseline when the write beat the snapshot
 function M.refresh_file(path, opts)
     opts = opts or {}
     local file = M.files[fs.canonical_path(path)] ---@type conduit.ReviewFile?
@@ -493,7 +311,7 @@ function M.refresh_file(path, opts)
         sync_buf_from_disk(file)
     end
     file.hunks = compute_hunks(file)
-    if not has_changes(file) and opts.tool and rebuild_baseline(file, opts.tool) then
+    if not has_changes(file) and opts.rebuild and opts.rebuild(file) then
         file.hunks = compute_hunks(file)
     end
     if not has_changes(file) and next(file.pending) == nil then
@@ -501,97 +319,6 @@ function M.refresh_file(path, opts)
     end
     redraw_overlay(file)
     notify_review_changed(file)
-end
-
----@param tool conduit.ReviewTool
-local function finish_tool(tool)
-    local key = tool_key(tool.handler, tool.id)
-    tools[key] = nil
-    for path in pairs(tool.paths) do
-        local file = M.files[path] ---@type conduit.ReviewFile?
-        if file then
-            file.pending[key] = nil
-            M.refresh_file(path, { sync = true, tool = tool })
-            if M.files[path] == file then
-                record_pending(file, tool.handler)
-            end
-        end
-    end
-end
-
----@param tool conduit.ReviewTool
-local function track_tool(tool)
-    if not is_edit_tool(tool) then
-        return
-    end
-    local running = not (tool.status and DONE[tool.status])
-    for _, path in ipairs(tool_paths(tool)) do
-        if not tool.paths[path] and (running or M.files[path]) then
-            tool.paths[path] = true
-            snapshot_file(path, { handler = tool.handler, id = tool.id }, running)
-        end
-    end
-end
-
----@param handler conduit.SessionHandler
----@param call table ACP ToolCall or ToolCallUpdate
----@return conduit.ReviewTool
-local function merge_tool_call(handler, call)
-    local key = tool_key(handler, call.toolCallId)
-    local tool = tools[key] or { handler = handler, id = call.toolCallId, paths = {} }
-    tools[key] = tool
-    for _, field in ipairs({ "kind", "status", "content", "locations" }) do
-        if call[field] ~= nil then
-            tool[field] = call[field]
-        end
-    end
-    return tool
-end
-
----Watch a session update for edits: snapshot files before running tool calls
----change them, and review them when the calls finish.
----@param handler conduit.SessionHandler
----@param update table ACP SessionUpdate
-function M.on_update(handler, update)
-    local kind = update.sessionUpdate
-    if kind ~= "tool_call" and kind ~= "tool_call_update" then
-        return
-    end
-    if type(update.toolCallId) ~= "string" or not M.reviews_agent_edits(handler) then
-        return
-    end
-    local tool = merge_tool_call(handler, update)
-    track_tool(tool)
-    if tool.status and DONE[tool.status] then
-        finish_tool(tool)
-    end
-end
-
----A permission request comes before its tool call runs: snapshot what it touches.
----@param handler conduit.SessionHandler
----@param call? table The request's `toolCall`
-function M.on_permission(handler, call)
-    if type(call) ~= "table" or type(call.toolCallId) ~= "string" or not M.reviews_agent_edits(handler) then
-        return
-    end
-    track_tool(merge_tool_call(handler, call))
-end
-
----Before an `fs/write_text_file`: snapshot the file.
----@param handler conduit.SessionHandler
----@param path string
-function M.before_write(handler, path)
-    if M.reviews_agent_edits(handler) then
-        snapshot_file(absolute_canonical_path(handler, path), { handler = handler, id = "fs" })
-    end
-end
-
----After an `fs/write_text_file`: show the change right away.
----@param path string
-function M.after_write(path)
-    if M.files[fs.canonical_path(path)] ~= nil then
-        M.refresh_file(path)
-    end
 end
 
 ---Snapshot a buffer's file before conduit itself edits it for `handler` (inline replies).
@@ -603,22 +330,7 @@ function M.snapshot_buf(handler, buf)
     if name == "" or vim.bo[buf].buftype ~= "" then
         return nil
     end
-    return snapshot_file(name, { handler = handler, id = "inline" }).path
-end
-
----A turn ended: tool calls that never finished (cancelled) don't hold files any longer.
----@param handler conduit.SessionHandler
-function M.on_turn_done(handler)
-    local hid = handler_ids[handler]
-    if not hid then
-        return
-    end
-    local prefix = hid .. "/"
-    for key, tool in pairs(tools) do
-        if vim.startswith(key, prefix) then
-            finish_tool(tool)
-        end
-    end
+    return M.snapshot_file(name, { handler = handler, id = "inline" }).path
 end
 
 ---Tie an inline reply's history entry to the file it changed, so reviewing
@@ -668,7 +380,7 @@ function M.accept(path, hunk)
     if not hunk or file.existed ~= file.exists then
         return forget_file(file)
     end
-    local lines = current_lines(file)
+    local lines = review_lines.current_lines(file)
     local new = vim.list_slice(lines, hunk.new_start, hunk.new_start + hunk.new_count - 1)
     -- With no old lines, `old_start` is the line the new ones follow.
     local at = hunk.old_count > 0 and hunk.old_start or hunk.old_start + 1
@@ -695,10 +407,10 @@ local function restore_baseline(file)
         vim.api.nvim_buf_set_lines(buf, 0, -1, false, file.baseline)
         -- A buffer that matched the disk is saved; unsaved edits (inline replies) stay unsaved.
         if not modified or file.gone then
-            write_buf_to_disk(buf)
+            review_lines.write_buf_to_disk(buf)
         end
     else
-        write_disk(file.path, file.baseline, file.eol)
+        review_lines.write_disk(file.path, file.baseline, file.eol)
     end
     forget_file(file)
 end
@@ -718,22 +430,22 @@ function M.reject(path, hunk)
     local old = vim.list_slice(file.baseline, hunk.old_start, hunk.old_start + hunk.old_count - 1)
     -- With no new lines, `new_start` is the line the removed ones followed.
     local first = hunk.new_count > 0 and hunk.new_start - 1 or hunk.new_start
-    local lines, _, buf = current_lines(file)
+    local lines, _, buf = review_lines.current_lines(file)
     if buf then
         local modified = vim.bo[buf].modified
         vim.api.nvim_buf_set_lines(buf, first, first + hunk.new_count, false, old)
         if not modified then
-            write_buf_to_disk(buf)
+            review_lines.write_buf_to_disk(buf)
         end
     else
-        local _, eol = read_disk(file.path)
+        local _, eol = review_lines.read_disk(file.path)
         for _ = 1, hunk.new_count do
             table.remove(lines, first + 1)
         end
         for i, line in ipairs(old) do
             table.insert(lines, first + i, line)
         end
-        write_disk(file.path, lines, eol)
+        review_lines.write_disk(file.path, lines, eol)
     end
     M.refresh_file(file.path)
 end
@@ -828,7 +540,7 @@ function M.open_qf()
     vim.cmd("botright copen")
 end
 
----Forget everything (tests). Files are left as they are.
+---Forget every reviewed file (tests). Files are left as they are.
 function M.reset()
     for _, file in pairs(M.files) do
         local buf = fs.find_buf(file.path)
@@ -836,7 +548,7 @@ function M.reset()
             review_ui().detach(buf)
         end
     end
-    M.files, tools = {}, {}
+    M.files = {}
 end
 
 return M

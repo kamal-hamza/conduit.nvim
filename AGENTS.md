@@ -45,32 +45,48 @@ plugin/conduit.lua      :Conduit command, filetype → markdown parser registrat
 lua/conduit/
   init.lua              Public API only (setup, inline, ask, edit, answer, sidebar, history,
                         review/accept/reject, option, sandbox_info, cancel, stop): each
-                        function is a one-line hand-off to the module that owns the work
+                        function is a one-line hand-off to the module that owns the work,
+                        required on first use so setup() loads only config
   config.lua            Defaults and setup()
   agents.lua            Agent registry: one conduit.Agent per configured name, created on
                         first use (get, get_or_create, inline_name, stop_all)
   rpc.lua               JSON-RPC transport over vim.system stdio
-  agent.lua             ACP client: initialize, auth, sessions, prompts, options, and
-                        agent→client requests (fs/*, terminal/*, request_permission),
-                        each passed through the sandbox
-  sandbox.lua           Path roots, the command policy (split, allow/deny/ask), OS
-                        isolation (sandbox-exec, bwrap), bypass-mode guard
+  agent/                ACP client, one conduit.Agent class split by topic:
+    class.lua           The class table and types the other files add methods to
+    init.lua            Process start, initialize, auth, sessions, prompts, notifications
+    options.lua         Session options: store, apply defaults, set (through the sandbox)
+    requests.lua        Agent→client fs/* and request_permission, through the sandbox
+    terminals.lua       terminal/* requests and display terminals from tool call _meta
+  sandbox/
+    init.lua            Permission requests (tool calls), session _meta, bypass guard, describe
+    paths.lua           enabled(), roots, is_inside_roots, check_paths
+    commands.lua        Command policy: split a line, allow/deny/ask by pattern
+    isolation.lua       OS isolation (sandbox-exec, bwrap) and the command environment
   options.lua           Session options: ACP configOptions + legacy modes/models
-  fs.lua                fs/read_text_file, fs/write_text_file (buffers first)
-  review.lua            Review of agent edits: per-file baselines, hunks, accept/reject;
-                        records agent changes in the history
+  fs.lua                fs/read_text_file, fs/write_text_file, current_text (buffers first)
+  review/
+    init.lua            Per-file baselines, hunks, accept/reject, quickfix; records agent
+                        changes in the history
+    tracking.lua        Follows tool calls: snapshots files before edits, reviews them after
+    lines.lua           A reviewed file's lines from its buffer or the disk, and back
   terminal.lua          terminal/* commands (vim.system, own process group) and display
                         terminals from tool call _meta
   mcp.lua               mcp_servers config → ACP mcpServers for session/new
-  mentions.lua          @ mentions: completion items, ranking, specials, content blocks;
-                        mentions.attach_completion also wires up / commands
+  mentions/
+    init.lua            @ mentions → ACP content blocks (files, dirs, images, specials)
+    specials.lua        @buffer, @selection, @diagnostics, @quickfix, @diff
+    completion.lua      @ and / completion (blink.cmp or the native popup), ranking
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
   blink.lua             blink.cmp source for @ mentions and / commands
-  inline.lua            Inline requests (the only entry point): the prompt, auto/edit/ask routing,
-                        edits applied in place, answers to the sidebar, follow-ups,
-                        continuing a history entry
-  history.lua           Per-project history (JSONL): answers, edits, changes, tools and
-                        commands; revert; markdown for the sidebar
+  inline/
+    init.lua            Inline requests (the only entry point): start, follow-ups, options
+    job.lua             A request in flight: auto/edit/ask routing, edits applied in
+                        place, answers to the sidebar
+    prompts.lua         What's sent to the agent, and reading <replace> replies
+  history/
+    init.lua            Per-project history (JSONL): store and record entries
+    revert.lua          Undo an edit or change while the file still holds it
+    view.lua            Labels, markdown for the sidebar, scopes, quickfix, jumping
   health.lua            :checkhealth conduit
   log.lua               File log + vim.notify
   ui/sidebar.lua        The answer sidebar: read-only split, never takes focus
@@ -104,17 +120,17 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   state lives on the agent (`agent.options[sid]`), not on handlers.
 - Every inline request opens its own session and closes it when the request is
   over (an edit lands, or the sidebar moves on from an answer).
-- `Job:_detect_reply_kind()` decides from the first few streamed characters whether the
+- `Job:_detect_reply_kind()` (`inline/job.lua`) decides from the first few streamed characters whether the
   reply is an edit (`<replace>` + fenced block + `</replace>`) or an answer.
   Edits are applied when the turn ends; answers stream into `ui/sidebar.lua`.
   The sidebar shows one source at a time: a live job or a history entry.
-- Everything agent→client goes through `sandbox.lua` first: `fs/*` paths
+- Everything agent→client goes through the sandbox first (`agent/requests.lua`, `agent/terminals.lua`): `fs/*` paths
   (`_guard_paths`), `terminal/create` (policy, then OS isolation) and
   `session/request_permission` (`_handle_permission_request`: the policy picks an
   allow_once/reject_once option itself, or passes the request to the handler
   with a reason). Decisions reach the handler through `on_decision`, so the
   history can record them.
-- `review.lua` snapshots files before agent tool calls touch them and turns the
+- `review/tracking.lua` snapshots files before agent tool calls touch them and turns the
   difference into hunks. When a tool call finishes it records a `change` entry
   in the history; accepting/rejecting patches the entry's outcome. Inline
   replies are linked to their `edit` entry with `review.link_history_entry`.
@@ -203,7 +219,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   else asked, all by the policy.
 - **Agents write files themselves.** Claude's adapter never calls
   `fs/write_text_file`; Claude Code edits the disk, and its Edit diffs are
-  snippets, not whole files. So `review.lua` snapshots a file when a running
+  snippets, not whole files. So `review/tracking.lua` snapshots a file when a running
   `edit`/`delete`/`move` tool call (or a permission request, or an fs write)
   first names it, and diffs against that when the call completes. In
   `acceptEdits` mode the write can beat our snapshot; the completed call's diff

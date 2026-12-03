@@ -5,7 +5,7 @@
 --- and how spawned commands run (see `conduit.sandbox`).
 --- Spec: https://agentclientprotocol.com/protocol/terminals
 local config = require("conduit.config")
-local sandbox = require("conduit.sandbox")
+local isolation = require("conduit.sandbox.isolation")
 
 local uv = vim.uv
 
@@ -104,6 +104,7 @@ function Terminal.sanitize_utf8(s)
     local out, i, n = {}, 1, #s
     while i <= n do
         local b = s:byte(i)
+        -- Sequence length from the lead byte; 0 for bytes that can't start one (continuations, 0xC0-0xC1, 0xF5+).
         local len = b < 0x80 and 1 or b >= 0xF0 and b < 0xF5 and 4 or b >= 0xE0 and 3 or b >= 0xC2 and 2 or 0
         local ok = len > 0 and i + len - 1 <= n
         for j = i + 1, ok and i + len - 1 or 0 do
@@ -228,8 +229,7 @@ function Terminal:_send_signal(sig)
     if not proc then
         return
     end
-    -- The command leads its own process group (`detach`), so signal the group:
-    -- `sh -c` would otherwise leave its children running.
+    -- Signal the whole process group (`detach` made one), or `sh -c` would leave its children running.
     if vim.fn.has("win32") == 0 and proc.pid then
         if uv.kill(-proc.pid, sig) == 0 then
             return
@@ -333,7 +333,7 @@ function Terminal.spawn(id, params, cwd, opts)
             extra[var.name] = tostring(var.value or "")
         end
     end
-    local env, clear_env = sandbox.command_env(extra)
+    local env, clear_env = isolation.command_env(extra)
 
     local term = Terminal.new(id, {
         session_id = params.sessionId,
@@ -388,12 +388,14 @@ end
 ---@param s string
 ---@return string[]
 function Terminal.display_lines(s)
+    -- Strip CSI (colors, cursor moves) and OSC (titles, links) escape sequences.
     s = s:gsub("\27%[[%d;?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\r\n", "\n")
     local lines = vim.split(s, "\n", { plain = true })
     if lines[#lines] == "" then
         lines[#lines] = nil
     end
     for i, line in ipairs(lines) do
+        -- Keep what follows the last \r (a progress bar's final state) and drop control characters.
         lines[i] = (line:match("[^\r]*$") or line):gsub("[%z\1-\8\11-\31\127]", "")
     end
     return lines

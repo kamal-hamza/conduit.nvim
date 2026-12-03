@@ -1,25 +1,19 @@
---- Inline requests on a range of a buffer: the only way to use the agent. In
---- "auto" mode the agent decides whether to rewrite the range in place or
---- answer; "edit" and "ask" force one or the other. Edits land in the file as
---- they're ready (as hunks to review); answers stream into the sidebar, which
---- never takes focus. Each request runs in its own session and is kept in the
---- history.
-local agents = require("conduit.agents")
-local commands = require("conduit.commands")
-local config = require("conduit.config")
+--- An inline request in flight: its session, the reply as it streams, the
+--- spinner over the range, and what happens when the turn ends (an edit lands in
+--- the buffer, an answer stays in the sidebar).
 local history = require("conduit.history")
 local hl = require("conduit.ui.hl")
 local mentions = require("conduit.mentions")
-local options = require("conduit.options")
 local permission = require("conduit.ui.permission")
 local prompt = require("conduit.ui.prompt")
+local prompts = require("conduit.inline.prompts")
 local review = require("conduit.review")
-local sandbox = require("conduit.sandbox")
 local sidebar = require("conduit.ui.sidebar")
 local spinner = require("conduit.ui.spinner")
 
 local M = {}
 
+-- Extmarks that follow the range as the buffer changes: its first and last row, highlight and spinner.
 local ns = vim.api.nvim_create_namespace("conduit.inline")
 
 ---@class conduit.InlineJob: conduit.SessionHandler
@@ -52,45 +46,57 @@ Job.__index = Job
 
 ---Jobs with a turn in flight, for :Conduit cancel.
 ---@type table<conduit.InlineJob, true>
-M.jobs = {}
+M.running = {}
 
-local CONTEXT = [[
-
-Don't use tools to edit the selected lines: the editor applies your replacement itself. If the request needs changes to other files, make them with your tools; the user reviews them. Files and context mentioned with @ in the request are attached.
-
-Request: %s
-
-Lines %d-%d of `%s`:
-````%s
-%s
-````]]
-
-local PROMPTS = {
-    auto = [[You are helping with a selection in Neovim. Decide what the request below needs:
-- If it asks you to change, fix, add to or rewrite the code, reply with ONLY <replace>, then the full replacement for the selected lines in one fenced code block, then </replace>. No other text.
-- Otherwise (a question, an explanation, a review), answer concisely in Markdown, without <replace>.]],
-    edit = [[You are making an inline edit in Neovim. Rewrite the selected lines according to the request below.
-Reply with ONLY <replace>, then the full replacement for the selected lines in one fenced code block, then </replace>. No other text.]],
-    ask = [[You are answering a question about a selection in Neovim. Answer the request below concisely in Markdown. Do not rewrite the code unless asked to show an example.]],
-}
-
-local CONTINUE = [[
-
-This continues an earlier conversation about the same lines:
-<conversation>
-%s
-</conversation>]]
-
-local REPLACE = "<replace>"
-
----Pull the replacement out of a reply: the body of `<replace>…</replace>` if
----present, then everything between the first opening fence and the last
----closing fence, so code that itself contains fences survives.
----@param text string
----@return string
-function M.extract_replacement(text)
-    text = text:match("<replace>(.-)</replace>") or text:match("<replace>(.*)$") or text
-    return text:match("```+[^\n]*\n(.*)\n```+") or vim.trim(text)
+---A job for `opts`, its range marked and its spinner running; the request itself isn't sent yet.
+---@param opts conduit.InlineOpts
+---@return conduit.InlineJob self, string[] lines The range's lines
+function M.new(opts)
+    hl.setup()
+    local buf = opts.buf
+    local count = vim.api.nvim_buf_line_count(buf)
+    local line2 = math.max(1, math.min(opts.line2, count))
+    local line1 = math.max(1, math.min(opts.line1, line2))
+    local lines = vim.api.nvim_buf_get_lines(buf, line1 - 1, line2, false)
+    local self = setmetatable({
+        agent = opts.agent,
+        buf = buf,
+        win = opts.win or vim.api.nvim_get_current_win(),
+        line1 = line1,
+        line2 = line2,
+        mode = opts.mode or "auto",
+        text = "",
+        prior = "",
+        history = {},
+        tools = {},
+        tool_order = {},
+        terminals = {},
+        busy = false,
+        cancelled = false,
+        writes = vim.b[buf].conduit_writes or 0,
+        indent = (" "):rep(vim.api.nvim_buf_call(buf, function()
+            return vim.fn.indent(line1)
+        end)),
+        cwd = vim.fn.getcwd(),
+    }, Job)
+    self.spinner = spinner.new(function()
+        self:_render_progress()
+    end)
+    self.marks = {
+        first = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {}),
+        last = vim.api.nvim_buf_set_extmark(buf, ns, line2 - 1, 0, {}),
+        -- One ranged mark puts the line highlight and the sign on every line.
+        hl = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {
+            end_row = line2 - 1,
+            end_col = #(lines[#lines] or ""),
+            line_hl_group = "ConduitInlinePending",
+            sign_text = "▎",
+            sign_hl_group = "ConduitInlineSign",
+        }),
+    }
+    M.running[self] = true
+    self:_set_phase("starting…")
+    return self, lines
 end
 
 ---@return integer? first, integer? last 0-based rows of the range
@@ -156,9 +162,9 @@ function Job:_detect_reply_kind()
         return self:_show_answer()
     end
     local head = self.text:gsub("^%s+", "")
-    if vim.startswith(head, REPLACE) then
+    if vim.startswith(head, prompts.REPLACE) then
         self.kind = "edit"
-    elseif #head >= #REPLACE or not vim.startswith(REPLACE, head) then
+    elseif #head >= #prompts.REPLACE or not vim.startswith(prompts.REPLACE, head) then
         self:_show_answer()
     end
 end
@@ -264,7 +270,7 @@ end
 function Job:_send_turn(text, request, extra)
     self.busy = true
     self.text = ""
-    M.jobs[self] = true
+    M.running[self] = true
     table.insert(self.history, { role = "user", text = request })
     local blocks = mentions.prompt_blocks(request, self.agent, { buf = self.buf })
     blocks[1] = { type = "text", text = text }
@@ -283,7 +289,7 @@ function Job:_on_turn_done(err)
         return
     end
     self.busy = false
-    M.jobs[self] = nil
+    M.running[self] = nil
     if self.text ~= "" then
         table.insert(self.history, { role = "agent", text = self.text })
     end
@@ -327,7 +333,7 @@ function Job:_on_turn_done(err)
         end
         return vim.notify("[conduit] inline request produced nothing to apply", vim.log.levels.WARN)
     end
-    local lines = vim.split(M.extract_replacement(self.text), "\n", { plain = true })
+    local lines = vim.split(prompts.extract_replacement(self.text), "\n", { plain = true })
     local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, lines)
@@ -365,7 +371,7 @@ function Job:_end_session()
     if self.busy then
         self:cancel()
     end
-    M.jobs[self] = nil
+    M.running[self] = nil
     if self.session_id then
         self.agent:close_session(self.session_id)
     end
@@ -447,284 +453,6 @@ function Job:cancel()
     end
 end
 
----The options an inline request on `agent` would start with: the agent's last
----known options with its defaults and `inline.options` applied. Empty before the
----agent has opened a session.
----@param agent? conduit.Agent
----@return conduit.Option[]
-function M.options_for_new_request(agent)
-    if not agent then
-        return {}
-    end
-    local list = vim.deepcopy(agent.last_options)
-    local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
-    for key, value in pairs(defaults) do
-        local option = options.find_option(list, key)
-        if option then
-            option.current = value
-        end
-    end
-    return list
-end
-
----@class conduit.InlineOpts
----@field agent conduit.Agent
----@field buf integer
----@field win? integer
----@field line1 integer 1-based, inclusive
----@field line2 integer 1-based, inclusive
----@field instruction string
----@field mode? conduit.InlineMode Defaults to "auto"
----@field options? table<string, string> Session options for this request, over `inline.options`
----@field continues? conduit.HistoryEntry An earlier answer this request follows up on
-
----@param opts conduit.InlineOpts
----@return conduit.InlineJob
-function M.start_job(opts)
-    hl.setup()
-    local buf = opts.buf
-    local count = vim.api.nvim_buf_line_count(buf)
-    local line2 = math.max(1, math.min(opts.line2, count))
-    local line1 = math.max(1, math.min(opts.line1, line2))
-    local lines = vim.api.nvim_buf_get_lines(buf, line1 - 1, line2, false)
-    local self = setmetatable({
-        agent = opts.agent,
-        buf = buf,
-        win = opts.win or vim.api.nvim_get_current_win(),
-        line1 = line1,
-        line2 = line2,
-        mode = opts.mode or "auto",
-        text = "",
-        prior = "",
-        history = {},
-        tools = {},
-        tool_order = {},
-        terminals = {},
-        busy = false,
-        cancelled = false,
-        writes = vim.b[buf].conduit_writes or 0,
-        indent = (" "):rep(vim.api.nvim_buf_call(buf, function()
-            return vim.fn.indent(line1)
-        end)),
-        cwd = vim.fn.getcwd(),
-    }, Job)
-    self.spinner = spinner.new(function()
-        self:_render_progress()
-    end)
-    self.marks = {
-        first = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {}),
-        last = vim.api.nvim_buf_set_extmark(buf, ns, line2 - 1, 0, {}),
-        -- One ranged mark puts the line highlight and the sign on every line.
-        hl = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {
-            end_row = line2 - 1,
-            end_col = #(lines[#lines] or ""),
-            line_hl_group = "ConduitInlinePending",
-            sign_text = "▎",
-            sign_hl_group = "ConduitInlineSign",
-        }),
-    }
-    M.jobs[self] = true
-    self:_set_phase("starting…")
-
-    local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":~:.")
-    path = path ~= "" and path or "[No Name]"
-    local ft = vim.bo[buf].filetype
-    local code = table.concat(lines, "\n")
-    local text, extra
-    if opts.continues then
-        self.mode = "ask"
-        self.prior = (opts.continues.text or "") .. ("\n\n---\n\n**You:** %s\n\n"):format(opts.instruction)
-        text = PROMPTS.ask
-            .. CONTINUE:format(opts.continues.text or "")
-            .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
-    elseif commands.split_command(opts.instruction) then
-        -- An agent command only runs when the prompt starts with it, so send it
-        -- unwrapped with the selection attached, and show the result as an answer.
-        self.mode = "ask"
-        text = opts.instruction
-        extra = {
-            {
-                type = "text",
-                text = ("<context name=%q>\nLines %d-%d of `%s`:\n````%s\n%s\n````\n</context>"):format(
-                    "selection",
-                    line1,
-                    line2,
-                    path,
-                    ft,
-                    code
-                ),
-            },
-        }
-    else
-        text = PROMPTS[self.mode] .. CONTEXT:format(opts.instruction, line1, line2, path, ft, code)
-    end
-
-    if opts.continues then
-        -- Asked from the sidebar: it shows the conversation from the start.
-        self:_show_answer()
-    end
-
-    local function fail_start(err)
-        self.busy = true
-        self:_on_turn_done(err)
-    end
-    self.agent:start(function(err)
-        if err or self.cancelled then
-            return fail_start(err)
-        end
-        self.agent:new_session(
-            self.cwd,
-            self,
-            function(serr, sid)
-                self.session_id = sid
-                if serr or self.cancelled then
-                    return fail_start(serr)
-                end
-                self:_set_phase("thinking…")
-                self:_send_turn(text, opts.instruction, extra)
-            end,
-            vim.tbl_extend("force", config.options.inline.options, opts.options or {}),
-            { mcp = config.options.inline.mcp_servers }
-        )
-    end)
-    return self
-end
-
----Follow up on a history entry: a new request on the same lines, with the
----earlier conversation as context, answered in the sidebar.
----@param entry conduit.HistoryEntry
----@param question? string Prompted for when omitted
-function M.follow_up_entry(entry, question)
-    local buf = history.load_entry_buf(entry)
-    if not buf then
-        return vim.notify("[conduit] that entry's file is gone", vim.log.levels.WARN)
-    end
-    local agent = agents.get_or_create(entry.agent or agents.inline_name())
-    if not agent then
-        return
-    end
-    local function run(text)
-        if not text or vim.trim(text) == "" then
-            return
-        end
-        local win = vim.fn.bufwinid(buf)
-        M.start_job({
-            agent = agent,
-            buf = buf,
-            win = win ~= -1 and win or sidebar.find_code_window(),
-            line1 = entry.line1,
-            line2 = entry.line2,
-            instruction = text,
-            mode = "ask",
-            continues = entry,
-        })
-    end
-    if question then
-        return run(question)
-    end
-    prompt.open({
-        title = "Follow up",
-        agent = agent.name,
-        commands = function()
-            return agent:get_commands()
-        end,
-        on_submit = run,
-    })
-end
-
----A request about lines `line1`..`line2` of the current buffer, from the
----current window. Opens the prompt when `instruction` is omitted; a mode
----prefix in `instruction` (`?` ask, `!` edit) overrides `mode`.
----@param line1 integer
----@param line2 integer
----@param instruction? string
----@param mode? conduit.InlineMode Defaults to "auto"
----@return conduit.InlineJob? job When `instruction` is given
-function M.request(line1, line2, instruction, mode)
-    local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
-    if vim.bo[buf].filetype == "conduit" then
-        vim.notify("[conduit] make requests from a file, not the sidebar (f follows up)", vim.log.levels.INFO)
-        return nil
-    end
-    local agent_name = agents.inline_name()
-    ---@param text string
-    ---@param chosen? conduit.InlineMode
-    ---@param overrides? table<string, string>
-    ---@return conduit.InlineJob?
-    local function run(text, chosen, overrides)
-        local agent = agents.get_or_create(agent_name)
-        if agent then
-            return M.start_job({
-                agent = agent,
-                buf = buf,
-                win = win,
-                line1 = line1,
-                line2 = line2,
-                instruction = text,
-                mode = chosen or mode,
-                options = overrides,
-            })
-        end
-    end
-    if instruction and instruction ~= "" then
-        return run(prompt.parse_prefix(instruction, mode or "auto"))
-    end
-    local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
-    local lines = line1 == line2 and tostring(line1) or ("%d-%d"):format(line1, line2)
-    prompt.open({
-        title = name ~= "" and ("%s:%s"):format(name, lines) or ("lines " .. lines),
-        agent = agent_name,
-        -- Read lazily: no session exists yet, so these are what the agent
-        -- reported the last time it ran (nothing if it hasn't).
-        commands = function()
-            local agent = agents.get(agent_name)
-            return agent and agent:get_commands() or {}
-        end,
-        options = function()
-            return M.options_for_new_request(agents.get(agent_name))
-        end,
-        mode = mode or "auto",
-        anchor = { win = win, first = line1 - 1, last = line2 - 1 },
-        on_submit = run,
-    })
-end
-
----Set the default of a session option for new requests (`inline.options`),
----picking whichever of the option and its value isn't given.
----@param key? string Option id or category (`model`, `effort`, `mode`, ...)
----@param value? string
-function M.set_default_option(key, value)
-    local agent = agents.get_or_create(agents.inline_name())
-    if not agent then
-        return
-    end
-    local list = M.options_for_new_request(agent)
-    if #list == 0 then
-        return vim.notify(
-            "[conduit] make a request first: the agent lists its options per session",
-            vim.log.levels.INFO
-        )
-    end
-    ---@param option conduit.Option
-    ---@param v string
-    local function set_default(option, v)
-        local err = sandbox.check_option(option, v)
-        if err then
-            return vim.notify("[conduit] " .. err, vim.log.levels.WARN)
-        end
-        config.options.inline.options[option.id] = v
-        vim.notify(("[conduit] %s = %s for new requests"):format(option.name or option.id, v), vim.log.levels.INFO)
-    end
-    if key and value then
-        local option = options.find_option(list, key)
-        if not option then
-            return vim.notify(("[conduit] %s has no %q option"):format(agent.name, key), vim.log.levels.WARN)
-        end
-        return set_default(option, value)
-    end
-    options.pick_option_value(list, key, set_default)
-end
-
 local flash_ns = vim.api.nvim_create_namespace("conduit.inline.flash")
 
 ---Briefly highlight rows `first`..`last` (0-based) that an edit just replaced.
@@ -744,35 +472,6 @@ function M.flash_rows(buf, first, last)
             pcall(vim.api.nvim_buf_del_extmark, buf, flash_ns, id)
         end
     end, 1500)
-end
-
----Go to `job`'s range in `win` (default: the window showing it, else the current one).
----@param job conduit.InlineJob
----@param win? integer
-function M.jump_to_job(job, win)
-    if not vim.api.nvim_buf_is_valid(job.buf) then
-        return
-    end
-    win = job:_find_code_window() or win or vim.api.nvim_get_current_win()
-    vim.api.nvim_set_current_win(win)
-    if vim.api.nvim_win_get_buf(win) ~= job.buf then
-        vim.api.nvim_win_set_buf(win, job.buf)
-    end
-    local first = job:_selection_rows()
-    if first then
-        vim.api.nvim_win_set_cursor(win, { first + 1, 0 })
-    end
-end
-
----Cancel all running inline requests.
----@return boolean any Whether there was anything to cancel
-function M.cancel_all()
-    local any = false
-    for job in pairs(M.jobs) do
-        job:cancel()
-        any = true
-    end
-    return any
 end
 
 return M

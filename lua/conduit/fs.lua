@@ -40,23 +40,35 @@ function M.find_buf(path)
     end
 end
 
+---The file's text as the user sees it: its loaded buffer, else the disk.
+---@param path string
+---@param max_bytes? integer Files on disk larger than this read as nil
+---@return string? text Nil when the file is missing or too large
+function M.current_text(path, max_bytes)
+    local buf = M.find_buf(path)
+    if buf then
+        local text = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
+        return vim.bo[buf].eol and text .. "\n" or text
+    end
+    local stat = vim.uv.fs_stat(path)
+    if not stat or (max_bytes and stat.size > max_bytes) then
+        return nil
+    end
+    local f = io.open(path, "rb")
+    if not f then
+        return nil
+    end
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
 ---@param params { path: string, line?: integer, limit?: integer }
 ---@return table?, table?
 function M.read_text_file(params)
-    local content
-    local buf = M.find_buf(params.path)
-    if buf then
-        content = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n")
-        if vim.bo[buf].eol then
-            content = content .. "\n"
-        end
-    else
-        local f = io.open(params.path, "r")
-        if not f then
-            return nil, { code = -32002, message = "Resource not found: " .. params.path }
-        end
-        content = f:read("*a")
-        f:close()
+    local content = M.current_text(params.path)
+    if not content then
+        return nil, { code = -32002, message = "Resource not found: " .. params.path }
     end
 
     if params.line or params.limit then

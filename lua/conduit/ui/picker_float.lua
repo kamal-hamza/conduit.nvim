@@ -140,8 +140,7 @@ function M.open(opts)
     vim.api.nvim_create_autocmd("WinLeave", {
         buffer = buf,
         callback = function()
-            -- Going to another window cancels; a float (an input plugin's filter
-            -- prompt, the key list) doesn't.
+            -- Leaving for another window cancels; floats (a filter prompt, the key list) don't.
             vim.schedule(function()
                 local cur = vim.api.nvim_get_current_win()
                 if not model.done and cur ~= win and vim.api.nvim_win_get_config(cur).relative == "" then

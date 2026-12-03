@@ -19,35 +19,21 @@ Rpc.__index = Rpc
 ---@field on_stderr? fun(data: string)
 ---@field on_exit? fun(code: integer, signal: integer)
 
--- decode json object to lua table
+-- JSON null decodes to nil rather than vim.NIL, so missing and null fields read the same.
 local function decode(line)
-    local options = {
-        luanil = {
-            object = true,
-            array = true,
-        },
-    }
-    return pcall(vim.json.decode, line, options)
+    return pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
 end
 
 ---@param cmd string[]
 ---@param opts conduit.RpcOpts
 ---@return conduit.Rpc?, string?
 function Rpc.start(cmd, opts)
-    -- init default config for rpc opts
-    local table = {
-        next_id = 0,
-        pending = {},
-        buf = "",
-        opts = opts,
-        closed = false,
-    }
-    local self = setmetatable(table, Rpc)
+    local self = setmetatable({ next_id = 0, pending = {}, buf = "", opts = opts, closed = false }, Rpc)
     local ok, proc = pcall(vim.system, cmd, {
         cwd = opts.cwd,
         env = opts.env,
         stdin = true,
-        -- call stdout on main thread
+        -- vim.system calls back in a fast context, where most of the API is off limits.
         stdout = function(_, data)
             if data then
                 vim.schedule(function()
@@ -55,7 +41,6 @@ function Rpc.start(cmd, opts)
                 end)
             end
         end,
-        -- call stderr on main thread
         stderr = function(_, data)
             if data and opts.on_stderr then
                 vim.schedule(function()
@@ -79,9 +64,8 @@ function Rpc:_send(msg)
     if self.closed then
         return
     end
-    -- add jsonrpc version to message
     msg.jsonrpc = "2.0"
-    -- send via protected call
+    -- Writing to a process that just exited errors; its exit callback reports that instead.
     pcall(self.proc.write, self.proc, vim.json.encode(msg) .. "\n")
 end
 
@@ -89,7 +73,6 @@ end
 ---@param params? table
 ---@param cb? fun(err: table?, result: any)
 function Rpc:request(method, params, cb)
-    -- check if process running
     if self.closed then
         if cb then
             cb({ code = -32603, message = "agent process is not running" })

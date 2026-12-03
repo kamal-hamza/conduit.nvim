@@ -3,6 +3,7 @@ local history = require("conduit.history")
 local log = require("conduit.log")
 local mcp = require("conduit.mcp")
 local sandbox = require("conduit.sandbox")
+local sandbox_isolation = require("conduit.sandbox.isolation")
 
 local M = {}
 
@@ -102,7 +103,7 @@ function M.check()
             vim.health.info(line)
         end
         if scfg.isolation.enabled then
-            local backend = sandbox.backend()
+            local backend = sandbox_isolation.backend()
             if backend then
                 vim.health.ok(("Terminal commands run in `%s`"):format(backend))
             else

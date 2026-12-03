@@ -1,7 +1,7 @@
 --- Headless history list: entries, a scope (this buffer or the whole
 --- project), a filter and a cursor, plus the actions the list's keys run.
-local history = require("conduit.history")
 local store = require("conduit.ui.headless.store")
+local view = require("conduit.history.view")
 
 local M = {}
 
@@ -16,7 +16,7 @@ local M = {}
 ---@class conduit.HistoryModelOpts
 ---@field entries conduit.HistoryEntry[] Newest first
 ---@field file? string The buffer's file, for the "buffer" scope
----@field scope? conduit.HistoryScope Default: `history.default_scope`
+---@field scope? conduit.HistoryScope Default: `history.view.default_scope`
 ---@field actions? conduit.HistoryActions
 
 ---@class conduit.HistoryModel: conduit.Store
@@ -42,7 +42,7 @@ function M.new(opts)
         actions = opts.actions or {},
     }, History)
     store.init(self)
-    self.scope = opts.scope or history.default_scope(opts.entries, opts.file)
+    self.scope = opts.scope or view.default_scope(opts.entries, opts.file)
     self:_refilter()
     return self
 end
@@ -50,7 +50,7 @@ end
 function History:_refilter()
     local q = self.query:lower()
     self.filtered = vim.tbl_filter(function(e)
-        if not history.in_scope(e, self.scope, self.file) then
+        if not view.in_scope(e, self.scope, self.file) then
             return false
         end
         return q == ""

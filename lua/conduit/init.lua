@@ -1,19 +1,13 @@
+--- The public API: each function hands off to the module that does the work.
 ---@class conduit.Api
 local M = {}
 
-local agents = require("conduit.agents")
+-- Only config loads here: the rest is required on first use, so setup() stays cheap at startup.
 local config = require("conduit.config")
-local history = require("conduit.history")
-local history_float = require("conduit.ui.history_float")
-local inline = require("conduit.inline")
-local review = require("conduit.review")
-local sandbox = require("conduit.sandbox")
-local sidebar = require("conduit.ui.sidebar")
 
 M.version = config.version
 
--- init settings for plugin and use
--- defaults if needed
+---Apply user options over the defaults.
 ---@param opts? table
 function M.setup(opts)
     config.setup(opts)
@@ -27,7 +21,7 @@ end
 ---@param mode? conduit.InlineMode "auto" (default: the agent decides), "edit" or "ask"
 ---@return conduit.InlineJob? job When `instruction` is given
 function M.inline(line1, line2, instruction, mode)
-    return inline.request(line1, line2, instruction, mode)
+    return require("conduit.inline").request(line1, line2, instruction, mode)
 end
 
 ---Inline question about lines `line1`..`line2`, answered in the sidebar.
@@ -52,12 +46,12 @@ end
 ---take focus on their own; this is how you get into one.
 ---@return boolean focused
 function M.answer()
-    return sidebar.focus()
+    return require("conduit.ui.sidebar").focus()
 end
 
 ---Open the sidebar on the latest answer, or close it.
 function M.sidebar()
-    sidebar.toggle()
+    require("conduit.ui.sidebar").toggle()
 end
 
 ---Browse the history: answers, edits and the agent's changes to files. Opens on
@@ -66,15 +60,18 @@ end
 function M.history(opts)
     opts = opts or {}
     if opts.qf then
-        return history.open_qf(history.entries_in_scope(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
+        local history = require("conduit.history")
+        local view = require("conduit.history.view")
+        return view.open_qf(view.entries_in_scope(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
     end
-    history_float.open({ scope = opts.scope })
+    require("conduit.ui.history_float").open({ scope = opts.scope })
 end
 
 ---List the agent's changes waiting for review in the quickfix list, or turn
 ---review on or off (`action = "toggle"`).
 ---@param action? "toggle"
 function M.review(action)
+    local review = require("conduit.review")
     if action == "toggle" then
         review.toggle()
     else
@@ -85,6 +82,7 @@ end
 ---Accept the agent's changes to the current file, or to every file.
 ---@param all? boolean
 function M.accept(all)
+    local review = require("conduit.review")
     if all then
         review.accept_all()
     else
@@ -95,6 +93,7 @@ end
 ---Reject the agent's changes to the current file, or to every file.
 ---@param all? boolean
 function M.reject(all)
+    local review = require("conduit.review")
     if all then
         review.reject_all()
     else
@@ -107,23 +106,23 @@ end
 ---@param key? string Option id or category (`model`, `effort`, `mode`, ...)
 ---@param value? string
 function M.option(key, value)
-    inline.set_default_option(key, value)
+    require("conduit.inline").set_default_option(key, value)
 end
 
 ---What the sandbox allows, as lines (for `:Conduit sandbox`).
 ---@return string[]
 function M.sandbox_info()
-    return sandbox.describe()
+    return require("conduit.sandbox").describe()
 end
 
 ---Cancel running inline requests.
 function M.cancel()
-    inline.cancel_all()
+    require("conduit.inline").cancel_all()
 end
 
 ---Stop all agent processes.
 function M.stop()
-    agents.stop_all()
+    require("conduit.agents").stop_all()
 end
 
 return M

@@ -1,7 +1,9 @@
 --- blink.cmp source for `@` mentions and `/` agent commands in conduit prompt
---- buffers. Registered automatically when blink.cmp is loaded; see `mentions.attach_completion`.
+--- buffers. Registered automatically when blink.cmp is loaded; see `mentions.completion.attach_completion`.
 local commands = require("conduit.commands")
+local completion = require("conduit.mentions.completion")
 local mentions = require("conduit.mentions")
+local specials = require("conduit.mentions.specials")
 
 -- LSP CompletionItemKind values.
 local kinds = { file = 17, buffer = 17, dir = 19, special = 18, command = 3 }
@@ -61,15 +63,15 @@ function Source.get_completions(_, ctx, callback)
         local items = command_items(ctx, cmd_start, cmd_query)
         return callback({ is_incomplete_forward = true, is_incomplete_backward = true, items = items })
     end
-    local start, query = mentions.typed_mention(ctx.line:sub(1, col))
+    local start, query = completion.typed_mention(ctx.line:sub(1, col))
     if not start or not query then
         return callback({ is_incomplete_forward = false, is_incomplete_backward = false, items = {} })
     end
     -- Replace everything typed after the `@` (0-based byte columns).
     local range = { start = { line = row, character = start }, ["end"] = { line = row, character = col } }
     local items = {}
-    for i, item in ipairs(mentions.completion_items(query)) do
-        local icon, hl = mentions.item_icon(item)
+    for i, item in ipairs(completion.completion_items(query)) do
+        local icon, hl = completion.item_icon(item)
         table.insert(items, {
             label = item.word,
             kind = kinds[item.kind],
@@ -82,8 +84,7 @@ function Source.get_completions(_, ctx, callback)
             data = item,
         })
     end
-    -- The query can include `/` and `.`, which blink doesn't treat as keyword
-    -- characters, so ask again as the user types.
+    -- Queries contain `/` and `.`, which blink doesn't count as keyword characters: ask again per keystroke.
     callback({ is_incomplete_forward = true, is_incomplete_backward = true, items = items })
 end
 
@@ -99,7 +100,7 @@ function Source.resolve(_, item, callback)
             doc = doc .. "\n\n" .. cmd.description
         end
     elseif data.kind == "special" then
-        doc = ("**@%s**: %s"):format(data.word, mentions.specials[data.word].description)
+        doc = ("**@%s**: %s"):format(data.word, specials.all[data.word].description)
     elseif data.kind == "dir" then
         doc = mentions.dir_listing(data.path:gsub("/$", ""), data.word:gsub("/$", ""))
     elseif data.path then

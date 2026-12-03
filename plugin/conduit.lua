@@ -3,9 +3,7 @@ if vim.g.loaded_conduit then
 end
 vim.g.loaded_conduit = true
 
--- conduit's buffers use their own filetypes so markdown linters, LSPs and
--- ftplugins leave them alone, but parse as markdown for highlighting and for
--- renderers like markview.nvim.
+-- Own filetypes keep markdown linters and LSPs away; registering the parser keeps highlighting and markview.
 vim.treesitter.language.register("markdown", { "conduit", "conduit_input" })
 
 -- Remember the last regular buffer, for `@buffer` and `@selection` mentions.

@@ -91,8 +91,7 @@ M.defaults = {
         sidebar = { width = 0.35, position = "right" },
         -- Border for conduit floats. nil: prompts follow 'winborder'.
         border = nil,
-        -- Replace or add components by name, e.g.
-        -- `HistoryLine = function(props, builtin) return builtin(props) end` (see :h conduit-components).
+        -- Replace or add components by name (see :h conduit-components).
         components = {},
     },
     inline = {
@@ -100,17 +99,12 @@ M.defaults = {
         agent = nil,
         -- Session options for inline requests, layered over the agent's `options`.
         options = {},
-        -- Give inline sessions the MCP servers too. Each request opens a new session,
-        -- so the agent starts every server per request.
+        -- Give inline sessions the MCP servers too (the agent then starts them for every request).
         mcp_servers = false,
     },
-    -- Every answer, edit, agent change and command, per project, in
-    -- stdpath("state")/conduit/history.
+    -- Every answer, edit and agent change, per project, in stdpath("state")/conduit/history.
     history = { enabled = true, max_entries = 1000 },
-    -- MCP servers handed to the agent for every session, keyed by name, e.g.
-    -- `github = { command = "github-mcp", env = { TOKEN = function() return os.getenv("GH") end } }`
-    -- or `docs = { type = "http", url = "https://example.com/mcp", headers = {} }`.
-    -- conduit doesn't run them; the agent does.
+    -- MCP servers for every session, by name; the agent runs them, not conduit (see :h conduit-mcp).
     mcp_servers = {},
     mentions = {
         -- `@` completion: "auto" uses blink.cmp when it's loaded, else the native popup.
@@ -118,14 +112,11 @@ M.defaults = {
     },
     terminal = {
         -- Let agents run commands through Neovim (ACP terminals), under `sandbox`.
-        -- Agents that run commands themselves (Claude, Codex) ask for permission
-        -- instead, and the same command policy answers those requests.
         enabled = true,
         -- Most bytes of output kept per command; the oldest output is dropped first.
         output_limit = 1024 * 1024,
     },
-    -- Review of agent edits: files the agent changes keep their earlier content, and
-    -- the changes show in the file as hunks to accept or reject.
+    -- Agent edits show in the file as hunks to accept or reject.
     review = {
         enabled = true,
         replies = true,
@@ -138,15 +129,13 @@ M.defaults = {
             reject_file = "<localleader>R",
         },
     },
-    -- What agents may do: which files they can touch, which commands they can run
-    -- (asked, allowed or refused), and how ACP terminal commands are isolated.
+    -- Which files agents may touch, which commands they may run, and how commands are isolated.
     sandbox = {
         enabled = true,
         -- The working directory is always a root.
         roots = {},
         outside = "deny",
-        -- Commands are split at `&&`, `||`, `;`, `|` and newlines; each part is
-        -- matched on its own. Command substitution (`$(...)`, backticks) always asks.
+        -- Each part of a command line (split at `&&`, `|`, `;`, ...) is matched on its own.
         commands = {
             default = "ask",
             -- Read-only commands that run without asking.

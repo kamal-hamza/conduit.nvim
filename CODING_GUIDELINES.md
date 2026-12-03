@@ -104,7 +104,7 @@ handle that's nil after the agent exits, an untyped field hiding a typo).
 
 - Async results use callbacks shaped `cb(err, result)`, where `err` is a
   `string?` for callers and an ACP/JSON-RPC error table (`{ code, message }`)
-  at the transport layer. Convert at the boundary (`errmsg` in `agent.lua`).
+  at the transport layer. Convert at the boundary (`Agent.error_message` in `agent/class.lua`).
 - Functions that can fail synchronously return `result, err` (`fs.read_text_file`).
 - Don't throw for expected failures (missing executable, agent exited, file not
   found). Return or report them. `error()`/`assert()` are for programmer

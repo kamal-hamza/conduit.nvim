@@ -1,10 +1,10 @@
 --- A small floating prompt with `@` mention completion, used instead of
 --- vim.ui.input for inline requests.
 local commands = require("conduit.commands")
+local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
 local help_float = require("conduit.ui.help_float")
 local hl = require("conduit.ui.hl")
-local mentions = require("conduit.mentions")
 local options = require("conduit.options")
 local options_model = require("conduit.ui.headless.options")
 local surface = require("conduit.ui.surface")
@@ -117,7 +117,7 @@ function M.open(opts)
     vim.bo[buf].filetype = "conduit_input"
     vim.diagnostic.enable(false, { bufnr = buf })
     pcall(vim.treesitter.start, buf, "markdown")
-    mentions.attach_completion(buf, { commands = opts.commands })
+    completion.attach_completion(buf, { commands = opts.commands })
 
     local mode = opts.mode
 
@@ -334,8 +334,7 @@ function M.open(opts)
     vim.api.nvim_create_autocmd("WinLeave", {
         buffer = buf,
         callback = function()
-            -- Going to another window closes the prompt; its own floats (the
-            -- option picker, the key list) don't.
+            -- Leaving for another window closes the prompt; its own floats (option picker, key list) don't.
             vim.schedule(function()
                 local cur = vim.api.nvim_get_current_win()
                 if cur ~= win and vim.api.nvim_win_get_config(cur).relative == "" then
