@@ -13,7 +13,7 @@ to it over stdio.
 
 The product is deliberately small and stays a text editor, not an agent IDE.
 **The only way to use the agent is inline**, on a selection: edits are applied
-to the file (as hunks to accept or reject), explanations stream into a
+to the file, explanations stream into a
 read-only sidebar that never takes focus. There is no chat panel, no threads,
 no tool-call transcript. Everything is kept in a per-project history (answers,
 edits, agent file changes, commands), and a sandbox decides which files the
@@ -59,14 +59,14 @@ plugin/conduit.lua      :Conduit command, filetype → markdown parser registrat
                         last-buffer tracking. Keep it cheap: no requires at load.
 lua/conduit/
   init.lua              Public API only (setup, inline, ask, edit, answer, sidebar, history,
-                        review/accept/reject, option, sandbox_info, cancel, stop): each
+                        option, sandbox_info, cancel, stop): each
                         function is a one-line hand-off to the module that owns the work,
                         required on first use so setup() loads only config
   config.lua            Defaults and setup()
   agents.lua            Agent registry: one conduit.Agent per configured name, created on
                         first use (get, get_or_create, inline_name, stop_all)
   text/                 [pure] Lines, UTF-8 repair, terminal output, code blocks, ages
-  diff/                 [pure] Hunks, unified diffs, accept/reject one hunk, undo reported edits
+  diff/                 [pure] Unified diffs, undoing an agent's reported edits
   shell/                [pure] Split command lines, tool/terminal argv, quoting, bwrap/sandbox-exec
   acp/                  [pure] Protocol as data: options, usage, tool calls, permissions, MCP
                         payloads, session messages, display terminals, JSON-RPC framing
@@ -74,8 +74,8 @@ lua/conduit/
                         modes, session _meta) against a conduit.PolicyCtx
   input/                [pure] Prompt text: @ mention tokens, / commands, ?/! prefix, ranking
   prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
-  record/               [pure] History entries and reviewed files: merging, labels, markdown,
-                        scopes, quickfix items, outcomes
+  record/               [pure] History entries: merging, building, labels, markdown, scopes,
+                        quickfix items
   model/                [pure] Headless models (picker, help, history list), spans, window sizes
   rpc.lua               JSON-RPC transport over vim.system stdio
   agent/                ACP client, one conduit.Agent class split by topic:
@@ -91,11 +91,8 @@ lua/conduit/
     isolation.lua       Which OS sandbox exists, writable dirs, wrapping, the command environment
   options.lua           Picking a session option with vim.ui.select (parsing is `acp.options`)
   fs.lua                fs/read_text_file, fs/write_text_file, current_text (buffers first)
-  review/
-    init.lua            Per-file baselines, hunks, accept/reject, quickfix; records agent
-                        changes in the history
-    tracking.lua        Follows tool calls: snapshots files before edits, reviews them after
-    lines.lua           A reviewed file's lines from its buffer or the disk, and back
+  changes.lua           The agent's own file edits: snapshot before, record the diff in the
+                        history after, reload the buffer
   terminal.lua          terminal/* commands (vim.system, own process group) and display
                         terminals from tool call _meta
   mcp.lua               mcp_servers config → ACP mcpServers for session/new
@@ -124,7 +121,6 @@ lua/conduit/
   ui/help_float.lua     g? key list view
   ui/history_float.lua  :Conduit history list view
   ui/prompt.lua         Inline prompt float: title, modes (<C-t>, ?/!), @ and / completion
-  ui/review.lua         Review overlay in file buffers (extmarks, virtual lines, keys)
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
   ui/permission.lua     Permission requests via vim.ui.select (with the sandbox's reason)
@@ -156,10 +152,10 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   allow_once/reject_once option itself, or passes the request to the handler
   with a reason). Decisions reach the handler through `on_decision`, so the
   history can record them.
-- `review/tracking.lua` snapshots files before agent tool calls touch them and turns the
-  difference into hunks. When a tool call finishes it records a `change` entry
-  in the history; accepting/rejecting patches the entry's outcome. Inline
-  replies are linked to their `edit` entry with `review.link_history_entry`.
+- `changes.lua` snapshots files before agent tool calls touch them. When a call
+  finishes it records the difference as a `change` entry in the history (one
+  per file per turn; later edits in the turn patch it) and reloads the buffer.
+  Inline replies are applied directly and recorded as `edit` entries.
 - History is append-only JSONL with patches (`{ id, outcome }`), merged on
   load. Never rewrite an entry in place except in `_compact`.
 - Prompts are lists of ACP content blocks. `mentions.prompt_blocks()` turns typed
@@ -177,7 +173,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
 - Tests run against `tests/mock_agent.lua`, never a real agent. When you add
   protocol behaviour, teach the mock to exercise it and assert on the result.
 - `session()` / `send(s, text)` in the spec are a minimal session handler for
-  driving the agent directly (terminals, review, permissions); inline tests use
+  driving the agent directly (terminals, changes, permissions); inline tests use
   `conduit.inline` and `wait_turn`. `reset_sidebar()` ends the sidebar's job.
 - The suite's config adds the temp dir to `sandbox.roots`, sets
   `commands.default = "allow"` and `isolation.unavailable = "run"`, so CI
@@ -248,7 +244,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   else asked, all by the policy.
 - **Agents write files themselves.** Claude's adapter never calls
   `fs/write_text_file`; Claude Code edits the disk, and its Edit diffs are
-  snippets, not whole files. So `review/tracking.lua` snapshots a file when a running
+  snippets, not whole files. So `changes.lua` snapshots a file when a running
   `edit`/`delete`/`move` tool call (or a permission request, or an fs write)
   first names it, and diffs against that when the call completes. In
   `acceptEdits` mode the write can beat our snapshot; the completed call's diff

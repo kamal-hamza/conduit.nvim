@@ -25,13 +25,9 @@ M.version = "0.2.0"
 ---@field border? string|string[]
 ---@field components table<string, fun(props: table, builtin: fun(props: table): table): table>
 
----@class conduit.ReviewConfig
----@field enabled boolean Review agent edits; false applies them as they come
----@field replies boolean Review inline replies (the rewritten selection) too
----@field keys conduit.ReviewKeys Buffer-local keys in files with changes to review; false disables one
-
 ---@class conduit.InlineConfig
 ---@field agent? string
+---@field preload boolean
 ---@field options table<string, string>
 ---@field mcp_servers boolean
 
@@ -68,7 +64,6 @@ M.version = "0.2.0"
 ---@field mcp_servers conduit.McpServers
 ---@field mentions { completion: "auto"|"blink"|"native" }
 ---@field terminal conduit.TerminalConfig
----@field review conduit.ReviewConfig
 ---@field sandbox conduit.SandboxConfig
 ---@field log_level integer
 M.defaults = {
@@ -89,7 +84,7 @@ M.defaults = {
         },
         -- Where answers are shown. `width` is a fraction of the editor (<= 1) or columns.
         sidebar = { width = 0.35, position = "right" },
-        -- Border for conduit floats. nil: the prompt is a plain ASCII box, others follow 'winborder'.
+        -- Border for conduit floats. nil: prompts follow 'winborder'.
         border = nil,
         -- Replace or add components by name (see :h conduit-components).
         components = {},
@@ -97,6 +92,9 @@ M.defaults = {
     inline = {
         -- Agent for inline requests; defaults to `default_agent`.
         agent = nil,
+        -- Start the agent when setup() runs, with an idle session, so the prompt shows its
+        -- model and effort (and `/` commands) from the first request.
+        preload = true,
         -- Session options for inline requests, layered over the agent's `options`.
         options = {},
         -- Give inline sessions the MCP servers too (the agent then starts them for every request).
@@ -115,19 +113,6 @@ M.defaults = {
         enabled = true,
         -- Most bytes of output kept per command; the oldest output is dropped first.
         output_limit = 1024 * 1024,
-    },
-    -- Agent edits show in the file as hunks to accept or reject.
-    review = {
-        enabled = true,
-        replies = true,
-        keys = {
-            next = "]r",
-            prev = "[r",
-            accept = "<localleader>a",
-            reject = "<localleader>r",
-            accept_file = "<localleader>A",
-            reject_file = "<localleader>R",
-        },
     },
     -- Which files agents may touch, which commands they may run, and how commands are isolated.
     sandbox = {

@@ -11,6 +11,12 @@ M.version = config.version
 ---@param opts? table
 function M.setup(opts)
     config.setup(opts)
+    if config.options.inline.preload then
+        -- After startup: the agent is a subprocess, started asynchronously.
+        vim.schedule(function()
+            require("conduit.inline").preload()
+        end)
+    end
 end
 
 ---Make an inline request about lines `line1`..`line2` of the current buffer:
@@ -65,40 +71,6 @@ function M.history(opts)
         return view.open_qf(view.entries_in_scope(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
     end
     require("conduit.ui.history_float").open({ scope = opts.scope })
-end
-
----List the agent's changes waiting for review in the quickfix list, or turn
----review on or off (`action = "toggle"`).
----@param action? "toggle"
-function M.review(action)
-    local review = require("conduit.review")
-    if action == "toggle" then
-        review.toggle()
-    else
-        review.open_qf()
-    end
-end
-
----Accept the agent's changes to the current file, or to every file.
----@param all? boolean
-function M.accept(all)
-    local review = require("conduit.review")
-    if all then
-        review.accept_all()
-    else
-        review.accept_buf(0)
-    end
-end
-
----Reject the agent's changes to the current file, or to every file.
----@param all? boolean
-function M.reject(all)
-    local review = require("conduit.review")
-    if all then
-        review.reject_all()
-    else
-        review.reject_buf(0)
-    end
 end
 
 ---Pick or set a session option for inline requests, e.g. `M.option("model", "opus")`.

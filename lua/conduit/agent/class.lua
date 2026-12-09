@@ -9,7 +9,6 @@ local acp = require("conduit.acp")
 ---@field on_agent_exit fun(self, code: integer)
 ---@field cwd? string Working directory of the session (default for terminals)
 ---@field tools? table<string, table> Tool calls seen so far, by id (permission requests may only carry the id)
----@field review_changed? fun(self, tool_call_id: string) The review state of a tool call's files changed
 ---@field on_decision? fun(self, tool_call_id: string, decision: conduit.Decision|string, reason: string?) The sandbox
 ---answered a permission request (or passed it on to the user)
 ---@field on_terminal? fun(self, term: conduit.Terminal) A command started (or was refused) for the session

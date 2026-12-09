@@ -1,9 +1,8 @@
---- History entries and reviewed files as data: merging the stored records,
+--- History entries as data: merging the stored records,
 --- building entries from what a request did, scopes and filters, labels,
 --- markdown and quickfix items. Pure: `history` stores, the UI shows.
 local entries = require("conduit.record.entries")
 local format = require("conduit.record.format")
-local review = require("conduit.record.review")
 local scope = require("conduit.record.scope")
 
 return {
@@ -20,6 +19,4 @@ return {
     entries_in_scope = scope.entries_in_scope,
     matches_query = scope.matches_query,
     step_entry = scope.step_entry,
-    file_outcome = review.file_outcome,
-    review_qf_items = review.review_qf_items,
 }

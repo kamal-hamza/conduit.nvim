@@ -12,6 +12,8 @@ conduit.setup({
         commands = { default = "allow" },
         isolation = { unavailable = "run" },
     },
+    -- Tests start agents themselves (see "inline: preload ...").
+    inline = { preload = false },
 })
 -- Keep the history out of the user's directories.
 require("conduit.history").dir = vim.fn.tempname() .. "/history"
@@ -319,51 +321,25 @@ local function run_term(create, steps)
     return s, by_step
 end
 
--- Review helpers -----------------------------------------------------------
+-- Change helpers ------------------------------------------------------------
 
-local review = require("conduit.review")
-local review_tracking = require("conduit.review.tracking")
-local review_ui = require("conduit.ui.review")
+local changes = require("conduit.changes")
 
 ---A temp file with `lines`, its canonical path.
 ---@param lines string[]
 ---@return string
-local function review_file(lines)
+local function temp_file(lines)
     local path = vim.fn.tempname()
     vim.fn.writefile(lines, path)
     return require("conduit.fs").canonical_path(path)
 end
 
----The review entry for `path`, if it's tracked.
----@param path string
----@return conduit.ReviewFile?
-local function tracked(path)
-    local file = review.files[path] ---@type conduit.ReviewFile?
-    return file
-end
-
-local function review_marks(buf)
-    return vim.api.nvim_buf_get_extmarks(buf, review_ui.ns, 0, -1, { details = true })
-end
-
----@param buf integer
----@param lhs string
----@return boolean
-local function has_map(buf, lhs)
-    return vim.api.nvim_buf_call(buf, function()
-        return vim.fn.maparg(lhs, "n", false, true).buffer == 1
-    end)
-end
-
-local function review_cleanup()
-    review.reset()
-    review_tracking.reset()
+local function changes_cleanup()
+    changes.reset()
     reset_sidebar()
     vim.cmd("silent! %bwipeout!")
 end
 
----Entries of this project's history.
----@return conduit.HistoryEntry[]
 local function history_entries()
     return require("conduit.history").load()
 end
@@ -711,10 +687,8 @@ test("prompt: title shows agent, mode and context; prefixes update it live", fun
     })
     vim.cmd.stopinsert()
     local title = chunks_text(win, "title")
-    -- One plain line in a plain ASCII box.
+    -- One plain line.
     assert(title == " auto ", title)
-    local border = vim.api.nvim_win_get_config(win).border --[[@as string[] ]]
-    assert(border[1] == "+" and border[2] == "-" and border[4] == "|", vim.inspect(border))
     -- Minimal: no footer, and nothing drawn in the empty input.
     assert(chunks_text(win, "footer") == "", chunks_text(win, "footer"))
     assert(#vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, {}) == 0, "no placeholder")
@@ -807,7 +781,7 @@ test("highlights: conduit groups survive :colorscheme", function()
     vim.cmd.colorscheme("default")
     local pending = vim.api.nvim_get_hl(0, { name = "ConduitInlinePending" })
     assert(pending.link == "CursorLine", vim.inspect(pending))
-    assert(vim.api.nvim_get_hl(0, { name = "ConduitReviewDelete" }).link == "DiffDelete")
+    assert(vim.api.nvim_get_hl(0, { name = "ConduitInlineAdded" }).link == "DiffAdd")
 end)
 
 test("mcp: builds stdio and http servers in ACP shape", function()
@@ -1092,6 +1066,30 @@ test("terminal: display lines strip escapes and resolve carriage returns", funct
     assert(Terminal.sanitize_utf8("é") == "é")
 end)
 
+test("inline: preload starts the agent; an open prompt's title fills in", function()
+    local config = require("conduit.config").options
+    config.agents.preload = { cmd = vim.v.progpath, args = { "-l", "tests/mock_agent.lua", "--legacy" } }
+    config.inline.agent = "preload"
+    vim.cmd.enew()
+    -- Opened before the agent has a session: no model or effort to show yet.
+    conduit.inline(1, 1)
+    local win = vim.api.nvim_get_current_win()
+    vim.cmd.stopinsert()
+    assert(chunks_text(win, "title") == " auto ", chunks_text(win, "title"))
+
+    require("conduit.inline").preload()
+    wait_for(function()
+        return chunks_text(win, "title") == " M1 · auto "
+    end, "the title to show the model: " .. chunks_text(win, "title"))
+    local agent = assert(agents.get("preload"))
+    assert(agent.state == "ready" and #agent.last_commands > 0, "commands are known too")
+
+    vim.api.nvim_win_close(win, true)
+    vim.cmd("bwipeout!")
+    agent:stop()
+    config.inline.agent = nil
+end)
+
 test("headless: picker filters, moves with counts and picks by number", function()
     local picked ---@type any
     local cancelled = false
@@ -1166,243 +1164,119 @@ test("inline: request options reach the inline session", function()
     vim.cmd("bwipeout!")
 end)
 
-test("review: edits made on disk show as hunks in the open buffer", function()
-    local path = review_file({ "a", "old", "b", "c", "d", "old", "e" })
+test("changes: the agent's disk edits are recorded and open buffers reload", function()
+    clear_history()
+    local path = temp_file({ "a", "old", "b" })
     vim.cmd.edit(path)
     local buf = vim.api.nvim_get_current_buf()
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-
+    send(session(), "disk-edit " .. path)
     -- The unmodified buffer was reloaded from disk.
-    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    assert(vim.deep_equal(lines, { "a", "new", "b", "c", "d", "new", "e" }), vim.inspect(lines))
-    local file = assert(tracked(path), "file should be tracked")
-    assert(vim.deep_equal(file.baseline, { "a", "old", "b", "c", "d", "old", "e" }), vim.inspect(file.baseline))
-    assert(#file.hunks == 2, vim.inspect(file.hunks))
-
-    -- Changed lines are highlighted, removed ones shown as virtual lines.
-    local marks = review_marks(buf)
-    local changed, virt = 0, {}
-    for _, m in ipairs(marks) do
-        local details = assert(m[4])
-        if details.line_hl_group == "ConduitReviewChange" then
-            changed = changed + 1
-        end
-        for _, vl in ipairs(details.virt_lines or {}) do
-            table.insert(virt, vim.trim(vl[1][1]))
-        end
-    end
-    assert(changed == 2, vim.inspect(marks))
-    assert(vim.deep_equal(virt, { "old", "old" }), vim.inspect(virt))
-    assert(has_map(buf, "]r") and has_map(buf, "<localleader>a"))
-
-    -- ]r jumps between hunks.
-    vim.api.nvim_set_current_buf(buf)
-    vim.api.nvim_win_set_cursor(0, { 1, 0 })
-    review_ui.jump_to_hunk(1)
-    assert(vim.api.nvim_win_get_cursor(0)[1] == 2)
-    review_ui.jump_to_hunk(1)
-    assert(vim.api.nvim_win_get_cursor(0)[1] == 6)
-    review_ui.jump_to_hunk(-1)
-    assert(vim.api.nvim_win_get_cursor(0)[1] == 2)
-    review_cleanup()
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "a", "new", "b" }))
+    local entry = assert(history_entries()[1])
+    assert(entry.kind == "change" and entry.file == path and entry.outcome == "applied", vim.inspect(entry))
+    assert(entry.diff and entry.diff:find("-old\n+new", 1, true), tostring(entry.diff))
+    assert(entry.before == "a\nold\nb\n" and entry.prompt == "disk-edit " .. path, vim.inspect(entry))
+    changes_cleanup()
 end)
 
-test("review: hunks are accepted and rejected one at a time", function()
-    local path = review_file({ "a", "old", "b", "c", "d", "old", "e" })
-    vim.cmd.edit(path)
-    local buf = vim.api.nvim_get_current_buf()
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-    vim.api.nvim_set_current_buf(buf)
-
-    -- Reject the first hunk: its line comes back, in the buffer and on disk.
-    vim.api.nvim_win_set_cursor(0, { 2, 0 })
-    review_ui.act_on_hunk("reject")
-    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    assert(vim.deep_equal(lines, { "a", "old", "b", "c", "d", "new", "e" }), vim.inspect(lines))
-    assert(not vim.bo[buf].modified)
-    assert(vim.deep_equal(vim.fn.readfile(path), lines))
-    assert(#assert(tracked(path)).hunks == 1)
-
-    -- Accept the second: nothing is left to review and the overlay goes away.
-    vim.api.nvim_win_set_cursor(0, { 6, 0 })
-    review_ui.act_on_hunk("accept")
-    assert(tracked(path) == nil)
-    assert(#review_marks(buf) == 0)
-    assert(not has_map(buf, "]r") and not has_map(buf, "<localleader>a"))
-    assert(vim.deep_equal(vim.fn.readfile(path), { "a", "old", "b", "c", "d", "new", "e" }))
-    review_cleanup()
-end)
-
-test("review: rejecting restores files that aren't open", function()
-    local path = review_file({ "old", "keep" })
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-    assert(vim.deep_equal(vim.fn.readfile(path), { "new", "keep" }))
-    local items = review.qf_items()
-    assert(#items == 1 and items[1].text == "+1 −1" and items[1].lnum == 1, vim.inspect(items))
-    review.reject(path)
-    assert(vim.deep_equal(vim.fn.readfile(path), { "old", "keep" }))
-    assert(tracked(path) == nil)
-    review_cleanup()
-end)
-
-test("review: created and deleted files are restored by rejecting them", function()
-    local chat = session()
+test("changes: created and deleted files are recorded", function()
+    clear_history()
+    local s = session()
     local created = require("conduit.fs").canonical_path(vim.fn.tempname())
-    send(chat, "disk-create " .. created)
-    assert(vim.uv.fs_stat(created))
-    local items = review.qf_items()
-    assert(#items == 1 and items[1].text == "created by the agent", vim.inspect(items))
-    review.reject(created)
-    assert(not vim.uv.fs_stat(created), "created file should be removed")
-
-    local deleted = review_file({ "precious", "lines" })
-    send(chat, "disk-delete " .. deleted)
-    assert(not vim.uv.fs_stat(deleted))
-    local deleted_items = review.qf_items()
-    assert(#deleted_items == 1 and deleted_items[1].text == "deleted by the agent", vim.inspect(deleted_items))
-    review.reject(deleted)
-    assert(vim.deep_equal(vim.fn.readfile(deleted), { "precious", "lines" }))
-    assert(#review.changed_files() == 0)
-    review_cleanup()
+    send(s, "disk-create " .. created)
+    local entry = assert(history_entries()[1])
+    assert(entry.created and entry.file == created, vim.inspect(entry))
+    local deleted = temp_file({ "precious", "lines" })
+    send(s, "disk-delete " .. deleted)
+    entry = assert(history_entries()[1])
+    assert(entry.deleted_file and entry.before == "precious\nlines\n", vim.inspect(entry))
+    changes_cleanup()
 end)
 
-test("review: a write that lands before its tool call is rebuilt from the diff", function()
-    local path = review_file({ "a", "old", "b" })
-    local chat = session()
-    send(chat, "disk-edit-fast " .. path)
-    local file = assert(tracked(path), "file should be tracked")
-    assert(vim.deep_equal(file.baseline, { "a", "old", "b" }), vim.inspect(file.baseline))
-    review.reject(path)
-    assert(vim.deep_equal(vim.fn.readfile(path), { "a", "old", "b" }))
-    review_cleanup()
+test("changes: a write that lands before its tool call is rebuilt from the diff", function()
+    clear_history()
+    local path = temp_file({ "a", "old", "b" })
+    send(session(), "disk-edit-fast " .. path)
+    local entry = assert(history_entries()[1])
+    assert(entry.before == "a\nold\nb\n", vim.inspect(entry))
+    assert(entry.diff and entry.diff:find("-old\n+new", 1, true), tostring(entry.diff))
+    changes_cleanup()
 end)
 
-test("review: a diff whose new text appears twice doesn't rebuild the baseline", function()
-    local path = review_file({ "x(2)", "x(1)" })
+test("changes: a diff whose new text appears twice isn't undone", function()
+    clear_history()
+    local path = temp_file({ "x(2)", "x(1)" })
     -- The agent's write landed before its tool call: line 2 already changed.
     vim.fn.writefile({ "x(2)", "x(2)" }, path)
     local handler = { cwd = vim.fn.getcwd() } ---@type any
-    review_tracking.on_update(handler, {
+    changes.on_update(handler, {
         sessionUpdate = "tool_call",
         toolCallId = "t",
         kind = "edit",
         status = "pending",
         locations = { { path = path } },
     })
-    review_tracking.on_update(handler, {
+    changes.on_update(handler, {
         sessionUpdate = "tool_call_update",
         toolCallId = "t",
         status = "completed",
         content = { { type = "diff", path = path, oldText = "x(1)", newText = "x(2)" } },
     })
-    -- Undoing the first x(2) would put x(1) on line 1, a line the agent never touched.
-    review.reject(path)
-    assert(vim.deep_equal(vim.fn.readfile(path), { "x(2)", "x(2)" }), vim.inspect(vim.fn.readfile(path)))
-    review_cleanup()
+    -- Undoing the first x(2) would claim line 1 changed: nothing is recorded instead.
+    assert(#history_entries() == 0, vim.inspect(history_entries()))
+    changes_cleanup()
 end)
 
-test("review: fs/write_text_file edits are reviewed in the buffer", function()
-    local path = review_file({ "hello", "world" })
-    vim.cmd.edit(path)
-    local buf = vim.api.nvim_get_current_buf()
-    local orig_select = vim.ui.select
-    vim.ui.select = function(items, _, cb)
-        cb(items[1])
-    end
-    local chat = session()
-    send(chat, "edit " .. path)
-    vim.ui.select = orig_select
-    assert(#assert(tracked(path)).hunks == 1)
-    assert(#review_marks(buf) > 0)
-    review.reject(path)
-    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "hello", "world" }))
-    assert(vim.deep_equal(vim.fn.readfile(path), { "hello", "world" }))
-    review_cleanup()
+test("changes: fs/write_text_file edits are recorded", function()
+    clear_history()
+    local path = temp_file({ "hello", "world" })
+    with_select(function(items)
+        return items[1]
+    end, function()
+        send(session(), "edit " .. path)
+    end)
+    local entry = assert(history_entries()[1])
+    assert(entry.kind == "change" and entry.diff:find("+HELLO", 1, true), vim.inspect(entry))
+    changes_cleanup()
 end)
 
-test("review: unsaved changes in the buffer are left alone as a conflict", function()
-    local path = review_file({ "old", "b" })
+test("changes: unsaved changes in the buffer are left alone, with a warning", function()
+    local path = temp_file({ "old", "b" })
     vim.cmd.edit(path)
     local buf = vim.api.nvim_get_current_buf()
-    local orig_notify = vim.notify
-    local warned ---@type string?
-    vim.notify = function(msg)
-        warned = msg
-    end
     vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "mine" })
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-    vim.notify = orig_notify
+    local msgs = capture_notify(function()
+        send(session(), "disk-edit " .. path)
+    end)
     assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "old", "mine" }))
-    local file = assert(tracked(path))
-    assert(file.conflict)
-    assert(warned and warned:find("unsaved changes", 1, true), tostring(warned))
-    assert(#review_marks(buf) == 0)
-    local item = assert(review.qf_items()[1])
-    assert(item.text and item.text:find("conflict", 1, true), vim.inspect(item))
-    -- Rejecting puts back what the buffer had when the agent started.
-    review.reject(path)
-    assert(vim.deep_equal(vim.fn.readfile(path), { "old", "mine" }))
-    review_cleanup()
+    assert(msgs[1] and msgs[1]:find("unsaved changes", 1, true), vim.inspect(msgs))
+    changes_cleanup()
 end)
 
-test("review: turned off, edits apply as before", function()
-    local config = require("conduit.config").options
-    config.review.enabled = false
-    local path = review_file({ "old" })
-    vim.cmd.edit(path)
-    local buf = vim.api.nvim_get_current_buf()
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-    config.review.enabled = true
-    assert(next(review.files) == nil)
-    assert(#review_marks(buf) == 0 and not has_map(buf, "]r"))
-    assert(vim.deep_equal(vim.fn.readfile(path), { "new" }))
-    review_cleanup()
-end)
-
-test("review: user edits recompute hunks; undoing the change by hand clears it", function()
-    local path = review_file({ "old", "b" })
-    vim.cmd.edit(path)
-    local buf = vim.api.nvim_get_current_buf()
-    local chat = session()
-    send(chat, "disk-edit " .. path)
-    assert(tracked(path))
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "old" })
-    vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    wait_for(function()
-        return review.files[path] == nil
-    end, "the review to clear")
-    assert(#review_marks(buf) == 0)
-    review_cleanup()
-end)
-
-test("review: :Conduit review lists changes; toggle and accept all", function()
-    local a = review_file({ "old" })
-    local b = review_file({ "x", "old" })
-    local chat = session()
-    send(chat, "disk-edit " .. a)
-    send(chat, "disk-edit " .. b)
-    vim.cmd("Conduit review")
-    local qf = vim.fn.getqflist({ title = true, items = true })
-    assert(qf.title == "conduit review" and #qf.items == 2, vim.inspect(qf))
-    vim.cmd("cclose")
-
-    local orig_notify = vim.notify
-    vim.notify = function() end
-    vim.cmd("Conduit review toggle")
-    assert(require("conduit.config").options.review.enabled == false)
-    vim.cmd("Conduit review toggle")
-    vim.notify = orig_notify
-    assert(require("conduit.config").options.review.enabled == true)
-
-    vim.cmd("Conduit accept all")
-    assert(#review.changed_files() == 0)
-    assert(vim.deep_equal(vim.fn.readfile(a), { "new" }) and vim.deep_equal(vim.fn.readfile(b), { "x", "new" }))
-    review_cleanup()
+test("changes: edits to a file in one turn make one entry", function()
+    clear_history()
+    local path = temp_file({ "one" })
+    local handler = { cwd = vim.fn.getcwd() } ---@type any
+    local function edit(id, text)
+        changes.on_update(handler, {
+            sessionUpdate = "tool_call",
+            toolCallId = id,
+            kind = "edit",
+            status = "pending",
+            locations = { { path = path } },
+        })
+        vim.fn.writefile({ text }, path)
+        changes.on_update(handler, { sessionUpdate = "tool_call_update", toolCallId = id, status = "completed" })
+    end
+    edit("t1", "two")
+    edit("t2", "three")
+    local entries = history_entries()
+    assert(#entries == 1 and entries[1].diff:find("-one\n+three", 1, true), vim.inspect(entries))
+    -- The next turn starts a new entry.
+    changes.on_turn_done(handler)
+    edit("t3", "four")
+    assert(#history_entries() == 2)
+    changes_cleanup()
 end)
 
 -- Sessions without a chat ---------------------------------------------------
@@ -1429,8 +1303,7 @@ test("agent: permissions and fs read/write go through the handler", function()
     assert(s.text:find("first line was: hello", 1, true), s.text)
     assert(vim.deep_equal(vim.fn.readfile(path), { "HELLO", "WORLD" }))
     assert(s.decisions.t1 == "asked: allow", vim.inspect(s.decisions))
-    review.reset()
-    review_tracking.reset()
+    changes.reset()
 end)
 
 test("permission: prompts show the kind, the full command and paths", function()
@@ -1742,11 +1615,11 @@ test("history: answers keep the conversation and the tools the agent ran", funct
     vim.cmd("silent! %bwipeout!")
 end)
 
-test("history: inline edits are reviewed, and the outcome is recorded", function()
+test("history: inline edits are recorded and can be reverted", function()
     reset_sidebar()
     clear_history()
     local inline = require("conduit.inline")
-    local path = review_file({ "local a = 1", "keep" })
+    local path = temp_file({ "local a = 1", "keep" })
     vim.cmd.edit(path)
     local buf = vim.api.nvim_get_current_buf()
     conduit.inline(1, 1, "uppercase it")
@@ -1754,67 +1627,42 @@ test("history: inline edits are reviewed, and the outcome is recorded", function
         return next(inline.jobs) == nil
     end, "inline edit")
     assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "LOCAL A = 1")
-    local file = assert(tracked(path), "inline replies are reviewed by default")
-    assert(#file.hunks == 1 and #review_marks(buf) > 0)
     local entry = assert(history_entries()[1])
-    assert(entry.kind == "edit" and entry.outcome == "pending", vim.inspect(entry))
+    assert(entry.kind == "edit" and entry.outcome == "applied", vim.inspect(entry))
     assert(vim.deep_equal(entry.old, { "local a = 1" }) and vim.deep_equal(entry.new, { "LOCAL A = 1" }))
-    review.reject(path)
-    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "local a = 1", "keep" }))
-    assert(assert(history_entries()[1]).outcome == "rejected", vim.inspect(history_entries()[1]))
-
-    -- With review of replies off, edits apply as they are and can be reverted from the history.
-    require("conduit.config").options.review.replies = false
-    conduit.inline(1, 1, "uppercase it")
-    wait_for(function()
-        return next(inline.jobs) == nil
-    end, "inline edit")
-    require("conduit.config").options.review.replies = true
-    assert(tracked(path) == nil)
-    entry = assert(history_entries()[1])
-    assert(entry.outcome == "applied", vim.inspect(entry))
     assert(require("conduit.history.revert").revert_entry(entry))
     assert(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "local a = 1")
     assert(assert(history_entries()[1]).outcome == "reverted")
-    review_cleanup()
+    changes_cleanup()
 end)
 
-test("history: the agent's own changes to files are kept with their review outcome", function()
+test("history: the agent's own changes can be reverted while the file holds them", function()
     clear_history()
-    local path = review_file({ "a", "old", "b" })
+    local path = temp_file({ "a", "old", "b" })
     local s = session()
     send(s, "disk-edit " .. path)
     local entry = assert(history_entries()[1])
-    assert(entry.kind == "change" and entry.file == path and entry.outcome == "pending", vim.inspect(entry))
-    assert(entry.prompt == "disk-edit " .. path, entry.prompt)
-    assert(entry.diff and entry.diff:find("-old\n+new", 1, true), tostring(entry.diff))
-    review.accept(path)
-    entry = assert(history_entries()[1])
-    assert(entry.outcome == "accepted" and entry.kept and entry.kept:find("+new", 1, true), vim.inspect(entry))
-
-    -- Reverting from the history puts the file back, since nothing changed it since.
     assert(require("conduit.history.revert").revert_entry(entry))
     assert(vim.deep_equal(vim.fn.readfile(path), { "a", "old", "b" }))
 
-    -- A created file that's rejected is recorded as such; reverting a gone file refuses.
+    -- A created file that's gone again can't be reverted.
     local created = require("conduit.fs").canonical_path(vim.fn.tempname())
     send(s, "disk-create " .. created)
-    review.reject(created)
+    os.remove(created)
     entry = assert(history_entries()[1])
-    assert(entry.created and entry.outcome == "rejected", vim.inspect(entry))
+    assert(entry.created, vim.inspect(entry))
     local msgs = capture_notify(function()
         assert(not require("conduit.history.revert").revert_entry(entry))
     end)
     assert(msgs[1] and msgs[1]:find("changed since", 1, true), vim.inspect(msgs))
-    review_cleanup()
+    changes_cleanup()
 end)
 
 test("history: the list shows every kind and opens entries in the sidebar", function()
     reset_sidebar()
     clear_history()
-    local path = review_file({ "old" })
+    local path = temp_file({ "old" })
     send(session(), "disk-edit " .. path)
-    review.accept(path)
     vim.cmd.edit(path)
     local job = assert(conduit.inline(1, 1, "explain this"))
     wait_turn(job)
@@ -1825,7 +1673,7 @@ test("history: the list shows every kind and opens entries in the sidebar", func
     assert(#lines == 2, vim.inspect(lines))
     assert(lines[1]:find("? ", 1, true) and lines[1]:find("explain this", 1, true), lines[1])
     assert(lines[2]:find("± ", 1, true) and lines[2]:find("changed", 1, true), lines[2])
-    assert(lines[2]:find("accepted", 1, true), lines[2])
+    assert(lines[2]:find("applied", 1, true), lines[2])
     view.model:filter("change")
     assert(#view.model.filtered == 1)
     view.model:filter("")
@@ -2296,17 +2144,28 @@ end)
 -- API, components, status -------------------------------------------------------
 
 test("api: every :Conduit subcommand resolves", function()
-    local fns = { "inline", "ask", "edit", "answer", "sidebar", "history", "review", "accept", "reject" }
+    local fns = { "inline", "ask", "edit", "answer", "sidebar", "history" }
     vim.list_extend(fns, { "option", "sandbox_info", "cancel", "stop", "setup" })
     for _, fn in ipairs(fns) do
         assert(type(conduit[fn]) == "function", "missing conduit." .. fn)
     end
-    for _, gone in ipairs({ "new", "open", "toggle", "threads", "add_range", "commands", "statusline" }) do
+    for _, gone in ipairs({
+        "new",
+        "open",
+        "toggle",
+        "threads",
+        "add_range",
+        "commands",
+        "statusline",
+        "review",
+        "accept",
+        "reject",
+    }) do
         assert(conduit[gone] == nil, "the chat API is gone: conduit." .. gone)
     end
     assert(rawget(conduit, "agent") == nil and rawget(conduit, "agents") == nil, "agents live in conduit.agents")
     local complete = vim.fn.getcompletion("Conduit ", "cmdline")
-    local subs = { "inline", "ask", "edit", "answer", "sidebar", "history", "review", "accept", "reject" }
+    local subs = { "inline", "ask", "edit", "answer", "sidebar", "history" }
     vim.list_extend(subs, { "model", "effort", "mode", "option", "sandbox", "cancel", "stop", "log" })
     for _, sub in ipairs(subs) do
         assert(vim.tbl_contains(complete, sub), "missing subcommand " .. sub)
@@ -2408,19 +2267,6 @@ test("history: scoped to the buffer's entries, else the project's", function()
     assert(#history.entries_in_scope(entries, "/c") == 3, "no entries for the buffer: everything")
     assert(#history.entries_in_scope(entries, "/a", "project") == 3)
     assert(#history.entries_in_scope(entries, "/c", "buffer") == 0)
-end)
-
-test("api: accept and reject without changes in the buffer say so", function()
-    vim.cmd.enew()
-    local messages = notified(function()
-        conduit.accept()
-        conduit.reject()
-        conduit.review()
-    end)
-    assert(#messages == 3, vim.inspect(messages))
-    assert((messages[1] or ""):find("no agent changes to review in this buffer", 1, true), vim.inspect(messages))
-    assert((messages[3] or ""):find("no agent changes to review", 1, true), vim.inspect(messages))
-    vim.cmd("bwipeout!")
 end)
 
 test("agent: requests after the agent exits fail cleanly", function()

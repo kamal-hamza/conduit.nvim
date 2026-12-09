@@ -68,7 +68,7 @@ end
   constants (`PROTOCOL_VERSION`, `KEYS_HINT`).
 - Type names are namespaced: `conduit.Agent`, `conduit.InlineOpts`.
 - Function names say what the function does or returns, read at the call
-  site: `review.changed_files()`, not `review.list()`; `status.session_status()`,
+  site: `history.record_change()`, not `history.add()`; `status.session_status()`,
   not `status.of()`; `history.location_label(entry)`, not `history.where(entry)`.
   A verb for actions (`flash_rows`, `jump_to_entry`), a noun for what's returned
   (`input_hint`, `completion_items`), `is_`/`has_` for booleans. Sibling

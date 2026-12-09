@@ -6,10 +6,10 @@
 local Agent = require("conduit.agent.class")
 local Rpc = require("conduit.rpc")
 local acp = require("conduit.acp")
+local changes = require("conduit.changes")
 local config = require("conduit.config")
 local log = require("conduit.log")
 local mcp = require("conduit.mcp")
-local review_tracking = require("conduit.review.tracking")
 local sandbox = require("conduit.sandbox")
 local status = require("conduit.ui.status")
 
@@ -233,7 +233,7 @@ function Agent:send_prompt(session_id, prompt, cb)
     self:_request("session/prompt", { sessionId = session_id, prompt = prompt }, function(err, result)
         local handler = self.sessions[session_id] ---@type conduit.SessionHandler?
         if handler then
-            review_tracking.on_turn_done(handler)
+            changes.on_turn_done(handler)
         end
         cb(err and Agent.error_message(err) or nil, result)
     end)
@@ -279,8 +279,7 @@ function Agent:_on_notification(method, params)
         end
         local session = self.sessions[sid] ---@type conduit.SessionHandler?
         if session then
-            -- Before the handler draws the update, so tool calls show their review state.
-            review_tracking.on_update(session, params.update)
+            changes.on_update(session, params.update)
             session:on_update(params.update)
         end
     else

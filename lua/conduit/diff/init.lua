@@ -1,14 +1,23 @@
---- Diffs between versions of a file: hunks, unified diffs, accepting and
---- rejecting single hunks, and undoing an agent's reported edits. Pure.
-local hunks = require("conduit.diff.hunks")
+--- Diffs between versions of a file: unified diffs for the history, and undoing
+--- an agent's reported edits. Pure.
 local undo = require("conduit.diff.undo")
 
-return {
-    hunks = hunks.hunks,
-    unified = hunks.unified,
-    hunk_at = hunks.hunk_at,
-    splice = hunks.splice,
-    accept_hunk = hunks.accept_hunk,
-    reject_hunk = hunks.reject_hunk,
-    undo_edits = undo.undo_edits,
-}
+local M = {}
+
+local diff_fn = vim.text and vim.text.diff or rawget(vim, "diff")
+
+---Text `a` to text `b` as a unified diff ("" when they're equal).
+---@param a string
+---@param b string
+---@param ctxlen? integer Lines of context (default 3)
+---@return string
+function M.unified(a, b, ctxlen)
+    if a == b then
+        return ""
+    end
+    return diff_fn(a, b, { result_type = "unified", ctxlen = ctxlen or 3 }) --[[@as string]]
+end
+
+M.undo_edits = undo.undo_edits
+
+return M

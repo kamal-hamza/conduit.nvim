@@ -14,7 +14,7 @@ CONTENTS                                                    *conduit-contents*
 
 conduit.nvim is a minimal way to use AI coding agents in Neovim. It keeps
 Neovim a text editor: there is no chat panel. Select some lines and say what
-you want. Changes land in the file as hunks to review; explanations open in a
+you want. Changes land in the file; explanations open in a
 read-only sidebar that never takes focus. Everything the agent does is kept in
 a per-project history, and a sandbox decides what it may touch and run.
 
@@ -44,20 +44,11 @@ See https://agentclientprotocol.com for the protocol.
       border = nil,
       components = {},
     },
-    inline = { agent = nil, options = {}, mcp_servers = false },
+    inline = { agent = nil, preload = true, options = {}, mcp_servers = false },
     history = { enabled = true, max_entries = 1000 },
     mcp_servers = {},
     mentions = { completion = "auto" },
     terminal = { enabled = true, output_limit = 1024 * 1024 },
-    review = {
-      enabled = true,
-      replies = true,
-      keys = {
-        next = "]r", prev = "[r",
-        accept = "<localleader>a", reject = "<localleader>r",
-        accept_file = "<localleader>A", reject_file = "<localleader>R",
-      },
-    },
     sandbox = {
       enabled = true,
       roots = {},
@@ -81,6 +72,9 @@ Agents ~
                         `session_meta` is extra `_meta` for `session/new`.
 Inline ~
   `inline.agent`          Agent for requests (default: `default_agent`).
+  `inline.preload`        Start the agent when setup() runs, with an idle
+                        session, so the prompt shows its model and effort
+                        (and `/` commands) from the first request.
   `inline.options`        Session options for every request. `:Conduit model`
                         and friends change it for the rest of the session.
   `inline.mcp_servers`    Give requests the MCP servers (|conduit-mcp|).
@@ -88,13 +82,12 @@ UI ~
   `ui.sidebar`            `width` (fraction of the editor, or columns) and
                         `position` ("right" or "left") of the answer sidebar.
   `ui.inline.width`       Width of the inline prompt.
-  `ui.border`             Border for floats. nil: the inline prompt is a plain
-                          ASCII box (`+-|`), other floats follow 'winborder'.
+  `ui.border`             Border for floats; nil follows 'winborder'.
 History ~
   `history.enabled`       Keep the history (|conduit-history|).
   `history.max_entries`   Most entries kept per project.
-Review and sandbox ~
-  See |conduit-review| and |conduit-sandbox|.
+Sandbox ~
+  See |conduit-sandbox|.
 
                                                                 *conduit-mcp*
 `mcp_servers` lists MCP servers that conduit hands to the agent when a session
@@ -122,10 +115,6 @@ PATH, transport not supported) are skipped with a warning.
 :Conduit answer                    Focus the sidebar (latest answer).
 :Conduit sidebar                   Open or close the sidebar.
 :Conduit history [qf|all]          Browse the history (|conduit-history|).
-:Conduit review [toggle]           List changes to review in the quickfix
-                                   list, or turn review on or off.
-:Conduit accept [all]              Accept the agent's changes to this file.
-:Conduit reject [all]              Reject them.
 :Conduit model [value]             Pick or set the model for new requests.
 :Conduit effort [value]            Pick or set the reasoning effort.
 :Conduit mode [value]              Pick or set the mode.
@@ -154,7 +143,7 @@ In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-c>
 (insert) or `q` / <Esc> (normal) closes it. Set the model and effort with
 `:Conduit option`. While the agent works, a
 spinner and its name sit above the lines. Changes the request needs in other files are made by the
-agent's own tools and reviewed in those files (|conduit-review|).
+agent's own tools and kept in the history (|conduit-changes|).
 
                                                             *conduit-sidebar*
 Answers stream into a read-only split (`ui.sidebar`, filetype `conduit`,
@@ -178,10 +167,9 @@ Everything the agent does is kept per project, as JSONL under
 
   answer    The request, the conversation (with follow-ups) and the tools the
             agent ran, with how each permission request was answered.
-  edit      The lines before and after, and the outcome: applied, pending
-            review, accepted, rejected or reverted.
-  change    A file the agent changed with its own tools, as a diff, with what
-            was kept after review.
+  edit      The lines before and after, and whether they were reverted.
+  change    A file the agent changed with its own tools, as a diff (one entry
+            per file and request).
 
 Commands run through Neovim are recorded with the request that ran them: the
 sandbox decision, whether they were isolated, and how they exited.
@@ -193,35 +181,17 @@ an answer, `r` re-runs the request, `u` reverts an edit or change if the file
 hasn't changed since, `dd` deletes the entry. `:Conduit history qf` sends the
 entries to the quickfix list.
 
-                                                             *conduit-review*
-Agents like Claude Code and Codex write files themselves, so edits can't be
-held back for approval. Instead conduit keeps each file's content from before
-the agent first touched it and shows what changed as hunks to accept or
-reject. Inline rewrites of the selection are reviewed the same way
-(`review.replies`).
+                                                            *conduit-changes*
+Agents like Claude Code and Codex write files themselves. conduit keeps each
+file's content from before the agent first touched it in a request, and
+records what changed as a `change` entry in the history (|conduit-history|),
+which `u` in the history list can revert. When the agent changes a file on
+disk, its buffer reloads, unless it has unsaved changes: then it's left alone,
+with a warning.
 
-When an edit lands, the file's buffer reloads (if it has no unsaved changes),
-the agent's lines are highlighted and the lines it removed show as virtual
-lines above them. In a file with changes:
-
-  ]r  [r            Next / previous change
-  <localleader>a    Accept the change under the cursor
-  <localleader>r    Reject it: the old lines come back and the file is saved
-  <localleader>A    Accept every change in the file
-  <localleader>R    Reject every change in the file
-
-The keys are `review.keys` (`false` disables one). Rejecting a file the agent
-created deletes it; rejecting one it deleted recreates it. Editing a reviewed
-buffer updates the hunks, and undoing a change by hand clears it. If the agent
-rewrites a file whose buffer has unsaved changes, the buffer is left alone and
-the file is listed as a conflict; rejecting it writes back what the buffer had
-when the agent started. `review.enabled = false` applies edits as they come.
-A `User ConduitReviewChanged` autocmd fires, with `{ path }` in `data`, when a
-file's review state changes.
-
-Edits are tracked through tool calls that report their files (`edit`,
-`delete` and `move` kinds, or any call with a diff), `fs/write_text_file` and
-inline replies. Files changed by shell commands aren't tracked.
+Changes are tracked through tool calls that report their files (`edit`,
+`delete` and `move` kinds, or any call with a diff) and `fs/write_text_file`.
+Files changed by shell commands aren't tracked.
 
                                                             *conduit-sandbox*
 What the agent may do, in three layers (`sandbox`):
@@ -341,11 +311,6 @@ Highlight groups, all defined with `default` links:
   ConduitHistoryAnswer  DiagnosticInfo  Answers in the history list
   ConduitHistoryEdit    DiagnosticWarn  Edits in the history list
   ConduitHistoryChange  DiagnosticHint  Agent changes in the history list
-  ConduitReviewAdd      DiffAdd         Lines the agent added
-  ConduitReviewChange   DiffChange      Lines the agent changed
-  ConduitReviewDelete   DiffDelete      Lines the agent removed (virtual)
-  ConduitReviewSign     DiagnosticInfo  Sign column mark on changes
-  ConduitReviewHint     Comment         Accept / reject key hint
 
 ==============================================================================
 5. LUA API                                                       *conduit-api*
@@ -361,12 +326,6 @@ require("conduit").sidebar()             Open or close the sidebar.
 require("conduit").history({opts?})      Browse the history.
                                          `{ scope = "project" }` lists all of
                                          it, `{ qf = true }` fills quickfix.
-require("conduit").review({action?})     List changes to review in the
-                                         quickfix list; `"toggle"` turns
-                                         review on or off.
-require("conduit").accept({all?})        Accept the agent's changes to the
-                                         current file, or all of them.
-require("conduit").reject({all?})        Reject them.
 require("conduit").option({key?}, {value?})
                                          Pick or set a session option for
                                          new requests.

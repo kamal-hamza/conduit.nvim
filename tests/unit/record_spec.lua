@@ -1,4 +1,4 @@
--- conduit.record: history entries and reviewed files as data.
+-- conduit.record: history entries as data.
 local record = require("conduit.record")
 
 ---@param fields table
@@ -53,21 +53,4 @@ test("record: labels, markdown, scopes and quickfix", function()
     )
     assert(record.step_entry({ e, other }, "1", 1) == other and record.step_entry({ e, other }, "x", -1) == e)
     assert(record.qf_items({ e })[1].text == "answer: why")
-end)
-
-test("record: reviewed files' outcomes and quickfix items", function()
-    assert(record.file_outcome("", {}) == "rejected")
-    assert(record.file_outcome("diff", { rejected = true }) == "partial" and record.file_outcome("d", {}) == "accepted")
-    local items = record.review_qf_items({
-        { path = "/n", existed = false, exists = true, hunks = {} },
-        {
-            path = "/c",
-            existed = true,
-            exists = true,
-            conflict = true,
-            hunks = { { old_start = 1, old_count = 1, new_start = 3, new_count = 2 } },
-        },
-    })
-    assert(items[1].text == "created by the agent")
-    assert(items[2].lnum == 3 and items[2].text == "+2 −1 (conflict: the buffer has unsaved changes)", items[2].text)
 end)

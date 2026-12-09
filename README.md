@@ -7,7 +7,7 @@ conduit keeps Neovim a text editor. There is no chat panel and no agent
 dashboard: you select some lines and say what you want.
 
 - **Changes land in the file.** If you asked for a change, the agent's rewrite
-  replaces the selection while you keep working, as hunks you accept or reject.
+  replaces the selection while you keep working.
 - **Explanations open in a sidebar.** If you asked a question, the answer
   streams into a read-only split that never steals focus.
 - **Everything is kept.** Every answer (the whole conversation and the tools it
@@ -73,7 +73,8 @@ In the prompt, `<CR>` sends, `<S-CR>` adds a line, and `<C-c>` (insert) or
 its name sit above the lines.
 
 If the request needs changes to other files, the agent makes them with its own
-tools; they show up as hunks to review in those files (see below).
+tools. Open buffers reload to show them (unless they have unsaved changes),
+and every change is kept in the history.
 
 | Command | Description |
 | --- | --- |
@@ -84,8 +85,6 @@ tools; they show up as hunks to review in those files (see below).
 | `:Conduit answer` | Focus the sidebar (opening it on the latest answer) |
 | `:Conduit sidebar` | Open or close the sidebar |
 | `:Conduit history [qf\|all]` | Browse the history (this buffer, or `all` of the project); `qf` sends it to the quickfix list |
-| `:Conduit review [toggle]` | List the agent's changes waiting for review, or turn review on or off |
-| `:Conduit accept [all]` / `:Conduit reject [all]` | Accept or reject the agent's changes to the current file, or every file |
 | `:Conduit model [value]` / `effort` / `mode` | Pick or set the model, effort or mode for new requests |
 | `:Conduit option [id] [value]` | Pick or set any session option for new requests |
 | `:Conduit sandbox` | Show what the sandbox allows |
@@ -111,33 +110,6 @@ previous one, which stays in the history. In the sidebar:
 | `q` | Close the sidebar |
 | `g?` | List the keys |
 
-### Reviewing edits
-
-Agents like Claude Code and Codex write files themselves, so conduit can't hold
-an edit back for approval. Instead it keeps each file's content from before the
-agent first touched it, and shows what changed as hunks you accept or decline.
-Inline rewrites of your selection work the same way (`review.replies`).
-
-When an edit lands, the file's buffer reloads (if it has no unsaved changes),
-the agent's lines are highlighted and the lines it removed show as virtual
-lines above them:
-
-| Key | Action |
-| --- | --- |
-| `]r` / `[r` | Next / previous change |
-| `<localleader>a` | Accept the change under the cursor |
-| `<localleader>r` | Reject it: its old lines come back, and the file is saved |
-| `<localleader>A` / `<localleader>R` | Accept / reject every change in the file |
-
-Rejecting a created file deletes it; rejecting a deletion recreates the file.
-Editing a reviewed buffer yourself updates the hunks, and undoing a change by
-hand clears it. `:Conduit review` lists every change in the quickfix list. If
-the agent rewrites a file whose buffer has unsaved changes, the buffer is left
-alone and the file is marked as a conflict; rejecting it writes back what the
-buffer had when the agent started. `review.enabled = false` applies edits as
-they come. conduit fires `User ConduitReviewChanged` (with `{ path }` in
-`data`) whenever a file's review state changes.
-
 ### History
 
 Everything the agent does is kept per project in
@@ -145,10 +117,9 @@ Everything the agent does is kept per project in
 
 - **Answers**: the request, the whole conversation (follow-ups included), and
   the tools the agent ran with how each permission request was answered.
-- **Edits**: the lines before and after, and whether they were applied,
-  accepted, rejected or reverted.
-- **Changes**: files the agent changed with its own tools, as a diff, with what
-  you kept after review.
+- **Edits**: the lines before and after, and whether they were reverted.
+- **Changes**: files the agent changed with its own tools, as a diff (one entry
+  per file and request).
 - **Commands**: commands run through Neovim, whether the sandbox allowed,
   asked or refused them, whether they were isolated, and how they exited.
 
@@ -263,11 +234,12 @@ require("conduit").setup({
     spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
     inline = { width = { min = 40, max = 84 } },  -- the prompt
     sidebar = { width = 0.35, position = "right" }, -- fraction of the editor, or columns
-    border = nil,          -- nil: ASCII box for the prompt, 'winborder' elsewhere
+    border = nil,          -- nil follows 'winborder'
     components = {},       -- see :h conduit-components
   },
   inline = {
     agent = nil,           -- defaults to default_agent
+    preload = true,        -- start the agent at setup(), so the prompt shows model/effort
     options = {},          -- session options for every request, e.g. { effort = "low" }
     mcp_servers = false,   -- give requests the MCP servers (each request is a new session)
   },
@@ -277,15 +249,6 @@ require("conduit").setup({
   terminal = {
     enabled = true,                -- let agents run commands through Neovim (ACP terminals)
     output_limit = 1024 * 1024,    -- bytes of output kept per command
-  },
-  review = {
-    enabled = true,
-    replies = true,        -- review inline rewrites of the selection too
-    keys = {
-      next = "]r", prev = "[r",
-      accept = "<localleader>a", reject = "<localleader>r",
-      accept_file = "<localleader>A", reject_file = "<localleader>R",
-    },
   },
   sandbox = {
     enabled = true,

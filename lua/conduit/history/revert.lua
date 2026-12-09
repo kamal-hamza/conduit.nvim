@@ -2,7 +2,6 @@
 --- but only while it still holds what the agent wrote.
 local fs = require("conduit.fs")
 local history = require("conduit.history")
-local review = require("conduit.review")
 local view = require("conduit.history.view")
 
 local M = {}
@@ -58,11 +57,6 @@ function M.revert_entry(entry)
     elseif entry.kind == "change" then
         if not revert_change(entry) then
             return false
-        end
-        -- A change still under review is done with.
-        local file = review.files[fs.canonical_path(entry.file)] ---@type conduit.ReviewFile?
-        if file then
-            review.refresh_file(entry.file)
         end
     elseif entry.old then
         local buf = view.load_entry_buf(entry)

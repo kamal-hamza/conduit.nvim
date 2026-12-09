@@ -3,9 +3,9 @@
 ---@class (partial) conduit.Agent
 local Agent = require("conduit.agent.class")
 local acp = require("conduit.acp")
+local changes = require("conduit.changes")
 local fs = require("conduit.fs")
 local log = require("conduit.log")
-local review_tracking = require("conduit.review.tracking")
 local sandbox = require("conduit.sandbox")
 local sandbox_paths = require("conduit.sandbox.paths")
 
@@ -50,11 +50,11 @@ function Agent:_on_request(method, params, respond)
         self:_guard_paths({ path }, "write " .. vim.fn.fnamemodify(path, ":~:."), respond, function()
             local session = self.sessions[params.sessionId] ---@type conduit.SessionHandler?
             if session then
-                review_tracking.before_write(session, params.path)
+                changes.before_write(session, params.path)
             end
             local result, err = fs.write_text_file(params)
             if session and not err then
-                review_tracking.after_write(params.path)
+                changes.after_write(session, params.path)
             end
             respond(err, result)
         end)
@@ -65,7 +65,7 @@ function Agent:_on_request(method, params, respond)
         if not session then
             return respond(nil, acp.session.permission_result(nil))
         end
-        review_tracking.on_permission(session, params.toolCall)
+        changes.on_permission(session, params.toolCall)
         self:_handle_permission_request(session, params, respond)
     else
         respond({ code = acp.session.METHOD_NOT_FOUND, message = "Method not found: " .. method })

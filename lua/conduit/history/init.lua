@@ -53,14 +53,14 @@ local MAX_SNAPSHOT = 256 * 1024
 ---@field old? string[] The lines before (edits)
 ---@field new? string[] The lines after (edits)
 ---@field diff? string The agent's change as a unified diff (changes)
----@field kept? string What was kept of it after review
 ---@field before? string The file before the change (changes; small files only)
----@field after? string The file after the change, before review
+---@field after? string The file after the change
 ---@field created? boolean The agent created the file (changes)
 ---@field deleted_file? boolean The agent deleted the file (changes)
 ---@field tools? conduit.HistoryTool[]
 ---@field commands? conduit.HistoryCommand[]
----@field outcome? "applied"|"accepted"|"rejected"|"partial"|"pending"|"reverted"
+---@field outcome? "applied"|"reverted"|"accepted"|"rejected"|"partial"|"pending" The last four only in
+---entries from before review was removed
 ---@field removed? boolean Deleted from the history
 
 local counter = 0
@@ -178,13 +178,12 @@ end
 ---@param first integer 0-based first row of the range
 ---@param old string[]
 ---@param new string[]
----@param pending boolean The edit waits for review
-function M.record_edit(job, first, old, new, pending)
+function M.record_edit(job, first, old, new)
     local entry = common_entry_fields(job)
     local act = job_activity(job)
     entry.kind, entry.old, entry.new = "edit", old, new
     entry.line1, entry.line2 = record.edit_range(first, new)
-    entry.outcome = pending and "pending" or "applied"
+    entry.outcome = "applied"
     entry.tools, entry.commands = act.tools, act.commands
     job.history_id = entry.id
     append_record(entry)
@@ -223,7 +222,7 @@ function M.record_change(change)
         after = not change.deleted_file and fs.current_text(change.file, MAX_SNAPSHOT) or nil,
         created = change.created or nil,
         deleted_file = change.deleted_file or nil,
-        outcome = "pending",
+        outcome = "applied",
     })
     return id
 end
@@ -241,7 +240,7 @@ end
 
 ---Record what became of a job's entry (an answer's code applied, ...).
 ---@param job conduit.InlineJob
----@param outcome "applied"|"rejected"|"pending"|"reverted"
+---@param outcome "applied"|"reverted"
 ---@param edit? { first: integer, old: string[], new: string[] } The lines an applied answer replaced
 function M.record_outcome(job, outcome, edit)
     if not job.history_id then
@@ -256,7 +255,7 @@ function M.record_outcome(job, outcome, edit)
 end
 
 ---@param id string
----@param outcome "applied"|"accepted"|"rejected"|"partial"|"pending"|"reverted"
+---@param outcome "applied"|"reverted"
 function M.set_entry_outcome(id, outcome)
     append_record({ id = id, outcome = outcome })
 end

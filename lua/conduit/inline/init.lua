@@ -1,7 +1,7 @@
 --- Inline requests on a range of a buffer: the only way to use the agent. In
 --- "auto" mode the agent decides whether to rewrite the range in place or
 --- answer; "edit" and "ask" force one or the other. Edits land in the file as
---- they're ready (as hunks to review); answers stream into the sidebar, which
+--- they're ready; answers stream into the sidebar, which
 --- never takes focus. Each request runs in its own session and is kept in the
 --- history. This module starts requests; `inline.job` runs them and
 --- `conduit.prompt` holds what's sent.
@@ -11,6 +11,7 @@ local agents = require("conduit.agents")
 local config = require("conduit.config")
 local history_view = require("conduit.history.view")
 local input = require("conduit.input")
+local log = require("conduit.log")
 local options = require("conduit.options")
 local prompt = require("conduit.ui.prompt")
 local prompts = require("conduit.prompt")
@@ -36,6 +37,37 @@ function M.options_for_new_request(agent)
     end
     local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
     return acp.options.with_defaults(agent.last_options, defaults)
+end
+
+-- The idle session `preload` opens: it only reports options and commands.
+---@type conduit.SessionHandler
+local idle_handler = {
+    on_update = function() end,
+    request_permission = function(_, _, respond)
+        respond(nil, acp.session.permission_result(nil))
+    end,
+    on_agent_exit = function() end,
+}
+
+---Start the inline agent and open an idle session, so its options (model,
+---effort) and commands are known before the first request. The session gets no
+---MCP servers, and stays open: some agents send their commands a moment later.
+function M.preload()
+    local agent = agents.get_or_create(agents.inline_name())
+    if not agent or next(agent.last_options) then
+        return
+    end
+    agent:start(function(err)
+        if err then
+            -- Reported when a request needs the agent; startup stays quiet.
+            return log.debug("preload: " .. err)
+        end
+        agent:new_session(vim.fn.getcwd(), idle_handler, function(serr)
+            if serr then
+                log.debug("preload: " .. serr)
+            end
+        end, nil, { mcp = false })
+    end)
 end
 
 ---@class conduit.InlineOpts

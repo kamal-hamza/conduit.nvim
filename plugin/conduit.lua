@@ -73,18 +73,6 @@ local subcommands = {
     history = function(args)
         require("conduit").history({ qf = args[1] == "qf", scope = args[1] == "all" and "project" or nil })
     end,
-    review = function(args)
-        if args[1] and args[1] ~= "toggle" then
-            return vim.notify("[conduit] usage: :Conduit review [toggle]", vim.log.levels.ERROR)
-        end
-        require("conduit").review(args[1])
-    end,
-    accept = function(args)
-        require("conduit").accept(args[1] == "all")
-    end,
-    reject = function(args)
-        require("conduit").reject(args[1] == "all")
-    end,
     option = function(args)
         require("conduit").option(args[1], args[2])
     end,
@@ -157,12 +145,8 @@ end, {
             candidates = vim.tbl_keys(subcommands)
         elseif #words == 3 and takes_value[words[2]] then
             candidates = inline_option_completions(takes_value[words[2]])
-        elseif #words == 3 and words[2] == "review" then
-            candidates = { "toggle" }
         elseif #words == 3 and words[2] == "history" then
             candidates = { "qf", "all" }
-        elseif #words == 3 and (words[2] == "accept" or words[2] == "reject") then
-            candidates = { "all" }
         elseif #words == 3 and words[2] == "option" then
             candidates = inline_option_completions()
         elseif #words == 4 and words[2] == "option" then

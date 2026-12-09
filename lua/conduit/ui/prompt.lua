@@ -3,9 +3,9 @@
 local acp = require("conduit.acp")
 local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
-local config = require("conduit.config")
 local hl = require("conduit.ui.hl")
 local input = require("conduit.input")
+local status = require("conduit.ui.status")
 local surface = require("conduit.ui.surface")
 
 local M = {}
@@ -13,9 +13,6 @@ local M = {}
 ---@alias conduit.InlineMode "auto"|"edit"|"ask"
 
 local modes = { "auto", "edit", "ask" }
-
--- A plain box, unless `ui.border` says otherwise.
-local ASCII_BORDER = { "+", "-", "+", "|", "+", "-", "+", "|" }
 
 -- One line of text plus the border: the least room the float needs.
 local MIN_ROOM = 3
@@ -136,7 +133,7 @@ function M.open(opts)
         width = hl.prompt_width(anchor_win),
         height = 1,
         style = "minimal",
-        border = config.options.ui.border or ASCII_BORDER,
+        border = hl.border(),
     })
     local title = title_chunks()
     if title then
@@ -149,8 +146,20 @@ function M.open(opts)
     local shown_mode = effective_mode()
     local function update_title()
         shown_mode = effective_mode()
-        vim.api.nvim_win_set_config(win, { title = title_chunks(), title_pos = "left" })
+        local chunks = title_chunks()
+        if chunks and vim.api.nvim_win_is_valid(win) then
+            vim.api.nvim_win_set_config(win, { title = chunks, title_pos = "left" })
+        end
     end
+    -- The model and effort arrive once the agent has opened a session.
+    local status_sub = status.subscribe(update_title)
+    vim.api.nvim_create_autocmd("BufWipeout", {
+        buffer = buf,
+        once = true,
+        callback = function()
+            status.unsubscribe(status_sub)
+        end,
+    })
     local function refresh()
         if not vim.api.nvim_win_is_valid(win) then
             return

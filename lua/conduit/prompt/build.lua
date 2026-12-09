@@ -5,7 +5,7 @@ local M = {}
 
 local CONTEXT = [[
 
-Don't use tools to edit the selected lines: the editor applies your replacement itself. If the request needs changes to other files, make them with your tools; the user reviews them. Files and context mentioned with @ in the request are attached.
+Don't use tools to edit the selected lines: the editor applies your replacement itself. If the request needs changes to other files, make them with your tools. Files and context mentioned with @ in the request are attached.
 
 Request: %s
 

@@ -7,7 +7,6 @@ local mentions = require("conduit.mentions")
 local permission = require("conduit.ui.permission")
 local prompt = require("conduit.ui.prompt")
 local prompts = require("conduit.prompt")
-local review = require("conduit.review")
 local sidebar = require("conduit.ui.sidebar")
 local spinner = require("conduit.ui.spinner")
 local text = require("conduit.text")
@@ -321,20 +320,15 @@ function Job:_on_turn_done(err)
         if #self.tool_order > 0 then
             -- It worked through tools alone (e.g. edited other files): keep a record.
             history.record_answer(self)
-            return vim.notify("[conduit] the agent replied with tools only; see :Conduit review", vim.log.levels.INFO)
+            return vim.notify("[conduit] the agent replied with tools only; see :Conduit history", vim.log.levels.INFO)
         end
         return vim.notify("[conduit] inline request produced nothing to apply", vim.log.levels.WARN)
     end
     local lines = prompts.replacement_lines(self.text)
-    local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, lines)
     M.flash_rows(self.buf, first, first + #lines - 1)
-    history.record_edit(self, first, old, lines, path ~= nil)
-    if path then
-        review.link_history_entry(path, self.history_id)
-        review.refresh_file(path)
-    end
+    history.record_edit(self, first, old, lines)
 end
 
 ---Remove the request's highlight and spinner, keeping the range marks (for `a`).
@@ -389,15 +383,10 @@ function Job:apply_last_code_block()
     elseif not first or not last then
         return vim.notify("[conduit] the original lines are gone", vim.log.levels.WARN)
     end
-    local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, code)
     vim.api.nvim_buf_set_extmark(self.buf, ns, first + #code - 1, 0, { id = self.marks.last })
-    history.record_outcome(self, path and "pending" or "applied", { first = first, old = old, new = code })
-    if path then
-        review.link_history_entry(path, self.history_id)
-        review.refresh_file(path)
-    end
+    history.record_outcome(self, "applied", { first = first, old = old, new = code })
     M.flash_rows(self.buf, first, first + #code - 1)
 end
 
