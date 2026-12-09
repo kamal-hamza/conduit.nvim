@@ -717,19 +717,13 @@ test("prompt: title shows agent, mode and context; prefixes update it live", fun
     local title = chunks_text(win, "title")
     assert(title:find("mock", 1, true) and title:find("Auto", 1, true), title)
     assert(title:find("init.lua:3-5", 1, true), title)
-    local footer = chunks_text(win, "footer")
-    assert(footer:find("<CR> send", 1, true) and footer:find("g? keys", 1, true), footer)
-
-    local ns = vim.api.nvim_create_namespace("conduit.prompt")
-    local function placeholder()
-        return #vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {}) > 0
-    end
-    assert(placeholder(), "empty prompt shows a placeholder")
+    -- Minimal: no footer, and nothing drawn in the empty input.
+    assert(chunks_text(win, "footer") == "", chunks_text(win, "footer"))
+    assert(#vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, {}) == 0, "no placeholder")
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "? why" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
     assert(chunks_text(win, "title"):find("Ask", 1, true), chunks_text(win, "title"))
-    assert(not placeholder(), "placeholder goes away once there's text")
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "!fix" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
@@ -1124,27 +1118,9 @@ test("headless: picker filters, moves with counts and picks by number", function
     assert(not cancelled, "a finished picker can't be cancelled")
 end)
 
-test("headless: options step through values both ways", function()
-    local step = require("conduit.ui.headless.options").step_value
-    local option = {
-        id = "effort",
-        name = "effort",
-        current = "low",
-        choices = {
-            { value = "low", name = "low" },
-            { value = "mid", name = "mid" },
-            { value = "high", name = "high" },
-        },
-    }
-    assert(step(option, 1) == "mid" and step(option, 2) == "high" and step(option, -1) == "high")
-    option.current = "unknown"
-    assert(step(option, 1) == "low" and step(option, -1) == "high")
-end)
-
-test("prompt: title shows the request's model and effort; <C-o> changes them for it", function()
+test("prompt: title shows the request's model and effort", function()
     vim.cmd.enew()
     local code_win = vim.api.nvim_get_current_win()
-    local submitted ---@type table?
     local list = {
         {
             id = "model",
@@ -1169,34 +1145,13 @@ test("prompt: title shows the request's model and effort; <C-o> changes them for
         options = function()
             return list
         end,
-        on_submit = function(text, _, overrides)
-            submitted = { text = text, overrides = overrides }
-        end,
+        on_submit = function() end,
     })
     vim.cmd.stopinsert()
     assert(chunks_text(win, "title"):find("FAST/LOW", 1, true), chunks_text(win, "title"))
-
-    -- <C-o>: pick "effort" (row 2), then "HIGH" (row 2).
-    press_here("<C-o>")
-    vim.api.nvim_feedkeys("2", "x", false)
-    wait_for(function()
-        return vim.bo.filetype == "conduit_picker"
-            and vim.api.nvim_buf_get_lines(0, 0, 1, false)[1]:find("LOW", 1, true)
-    end, "value picker")
-    vim.api.nvim_feedkeys("2", "x", false)
-    assert(vim.api.nvim_get_current_win() == win, "focus returns to the prompt")
-    assert(chunks_text(win, "title"):find("FAST/HIGH", 1, true), chunks_text(win, "title"))
-    assert(list[2].current == "low", "the agent's options are untouched")
-
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "explain" })
-    press_here("<CR>")
-    wait_for(function()
-        return submitted
-    end, "submit")
-    assert(submitted and submitted.overrides and submitted.overrides.effort == "high", vim.inspect(submitted))
+    vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
 end)
-
 test("inline: request options reach the inline session", function()
     local buf = inline_buf()
     local job = require("conduit.inline").start_job({

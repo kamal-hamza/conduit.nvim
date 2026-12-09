@@ -157,9 +157,8 @@ function M.request(line1, line2, instruction, mode)
     local agent_name = agents.inline_name()
     ---@param text string
     ---@param chosen? conduit.InlineMode
-    ---@param overrides? table<string, string>
     ---@return conduit.InlineJob?
-    local function run(text, chosen, overrides)
+    local function run(text, chosen)
         local agent = agents.get_or_create(agent_name)
         if agent then
             return M.start_job({
@@ -170,7 +169,6 @@ function M.request(line1, line2, instruction, mode)
                 line2 = line2,
                 instruction = text,
                 mode = chosen or mode,
-                options = overrides,
             })
         end
     end

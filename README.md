@@ -68,10 +68,10 @@ about.
 - **Edit** / **Ask** force one or the other. Cycle with `<C-t>`, or start the
   prompt with `!` (edit) or `?` (ask).
 
-In the prompt, `<CR>` sends, `<S-CR>` adds a line, `<C-o>` changes the model,
-effort or any other option for this request only, `<C-c>` (insert) or `q` /
-`<Esc>` (normal) closes it, and `g?` lists every key. While the agent works, a
-spinner and its name sit above the lines.
+In the prompt, `<CR>` sends, `<S-CR>` adds a line, and `<C-c>` (insert) or
+`q` / `<Esc>` (normal) closes it. Its title shows the agent, mode, model and
+effort; set those with `:Conduit option`. While the agent works, a spinner and
+its name sit above the lines.
 
 If the request needs changes to other files, the agent makes them with its own
 tools; they show up as hunks to review in those files (see below).

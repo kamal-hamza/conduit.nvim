@@ -149,10 +149,10 @@ mode, the model and effort, and the lines.
   Edit    Always rewrite. Start the prompt with `!`.
   Ask     Always answer. Start the prompt with `?`.
 
-In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-o>
-changes options for this request only, <C-c> (insert) or `q` / <Esc> (normal)
-closes it, `g?` lists the keys. While the agent works, a spinner and its name
-sit above the lines. Changes the request needs in other files are made by the
+In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-c>
+(insert) or `q` / <Esc> (normal) closes it. The title shows the agent, mode,
+model and effort (set them with `:Conduit option`). While the agent works, a
+spinner and its name sit above the lines. Changes the request needs in other files are made by the
 agent's own tools and reviewed in those files (|conduit-review|).
 
                                                             *conduit-sidebar*
@@ -329,7 +329,7 @@ Highlight groups, all defined with `default` links:
   ConduitModeAsk        DiagnosticInfo  Mode label: Ask
   ConduitHintKey        Special         Keys in hints
   ConduitHintDesc       Comment         Descriptions in hints
-  ConduitPlaceholder    Comment         Empty prompt placeholder, input hints
+  ConduitPlaceholder    Comment         Command input hints
   ConduitSpinner        DiagnosticInfo  Progress spinner
   ConduitInlinePending  CursorLine      Lines while a request runs
   ConduitInlineSign     DiagnosticInfo  Sign column mark on those lines

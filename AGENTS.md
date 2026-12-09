@@ -120,11 +120,10 @@ lua/conduit/
   ui/components.lua     Built-in components (HelpFloat, Picker, PromptTitle, HistoryLine)
   ui/surface.lua        Surfaces: spans → statusline strings, extmarks, float titles, buffers
   ui/status.lua         Status model (model, effort, mode, context) + change events
-  ui/headless/options.lua Session options model: cycle, set, open the picker
   ui/picker_float.lua   Keyboard picker view (j/k, 1-9, /) over `model.picker`
   ui/help_float.lua     g? key list view
   ui/history_float.lua  :Conduit history list view
-  ui/prompt.lua         Floating prompt (modes, @ completion)
+  ui/prompt.lua         Inline prompt float: title, modes (<C-t>, ?/!), @ and / completion
   ui/review.lua         Review overlay in file buffers (extmarks, virtual lines, keys)
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
@@ -167,7 +166,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   text into a text block plus one block per `@` mention.
 - UI is components + headless models. Components are pure `render(props)` →
   spans; surfaces draw them. Interactive state (pickers, help, history list)
-  lives in the `model` module (and `ui/headless/options.lua`); keys call model
+  lives in the `model` module; keys call model
   actions, views subscribe. Test the models directly; test views through their
   spans or buffer lines.
 
