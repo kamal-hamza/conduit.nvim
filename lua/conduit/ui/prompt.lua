@@ -3,6 +3,7 @@
 local acp = require("conduit.acp")
 local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
+local config = require("conduit.config")
 local hl = require("conduit.ui.hl")
 local input = require("conduit.input")
 local surface = require("conduit.ui.surface")
@@ -12,8 +13,9 @@ local M = {}
 ---@alias conduit.InlineMode "auto"|"edit"|"ask"
 
 local modes = { "auto", "edit", "ask" }
-local mode_names = { auto = "Auto", edit = "Edit", ask = "Ask" }
-local mode_hl = { auto = "ConduitModeAuto", edit = "ConduitModeEdit", ask = "ConduitModeAsk" }
+
+-- A plain box, unless `ui.border` says otherwise.
+local ASCII_BORDER = { "+", "-", "+", "|", "+", "-", "+", "|" }
 
 -- One line of text plus the border: the least room the float needs.
 local MIN_ROOM = 3
@@ -25,8 +27,6 @@ local MAX_HEIGHT = 8
 ---@field last integer 0-based last row of the range
 
 ---@class conduit.PromptOpts
----@field title string Context shown after the agent and mode, e.g. `init.lua:3-5`
----@field agent? string Agent name shown first in the title
 ---@field mode? conduit.InlineMode Initial mode; omit for a prompt without modes
 ---@field anchor? conduit.PromptAnchor Range to open next to; defaults to the cursor
 ---@field commands? fun(): conduit.Command[] Agent commands to complete after a leading `/`
@@ -114,7 +114,7 @@ function M.open(opts)
         return select(2, M.parse_prefix(first, mode))
     end
 
-    ---@return conduit.Chunks
+    ---@return conduit.Chunks? chunks Nil when there's nothing to show (follow-ups)
     local function title_chunks()
         local list = opts.options and opts.options() or {}
         local function current_choice(key)
@@ -123,14 +123,12 @@ function M.open(opts)
         end
         local shown = effective_mode()
         local spans = component.render("PromptTitle", {
-            agent = opts.agent,
-            mode = shown and mode_names[shown],
-            mode_hl = shown and mode_hl[shown],
+            mode = shown,
             model = current_choice("model"),
             effort = current_choice("thought_level"),
-            range = opts.title,
         })
-        return surface.chunks(spans)
+        local chunks = surface.chunks(spans)
+        return #chunks > 0 and chunks or nil
     end
 
     local anchor_win = opts.anchor and opts.anchor.win or vim.api.nvim_get_current_win()
@@ -138,10 +136,12 @@ function M.open(opts)
         width = hl.prompt_width(anchor_win),
         height = 1,
         style = "minimal",
-        border = hl.border(),
-        title = title_chunks(),
-        title_pos = "left",
+        border = config.options.ui.border or ASCII_BORDER,
     })
+    local title = title_chunks()
+    if title then
+        win_opts.title, win_opts.title_pos = title, "left"
+    end
     local win = vim.api.nvim_open_win(buf, true, win_opts)
     vim.wo[win].wrap = true
     vim.wo[win].winhighlight = hl.WINHIGHLIGHT

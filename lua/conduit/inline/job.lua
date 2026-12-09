@@ -425,8 +425,6 @@ function Job:follow_up(question)
         anchor = { win = win, first = first, last = last }
     end
     prompt.open({
-        title = "Follow up",
-        agent = self.agent.name,
         anchor = anchor,
         commands = function()
             return self.session_id and self.agent:get_commands(self.session_id) or {}

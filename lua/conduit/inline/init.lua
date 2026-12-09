@@ -131,8 +131,6 @@ function M.follow_up_entry(entry, question)
         return run(question)
     end
     prompt.open({
-        title = "Follow up",
-        agent = agent.name,
         commands = function()
             return agent:get_commands()
         end,
@@ -175,11 +173,7 @@ function M.request(line1, line2, instruction, mode)
     if instruction and instruction ~= "" then
         return run(input.parse_prefix(instruction, mode or "auto"))
     end
-    local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
-    local lines = line1 == line2 and tostring(line1) or ("%d-%d"):format(line1, line2)
     prompt.open({
-        title = name ~= "" and ("%s:%s"):format(name, lines) or ("lines " .. lines),
-        agent = agent_name,
         -- Read lazily: before a session exists, these are what the agent reported last time.
         commands = function()
             local agent = agents.get(agent_name)

@@ -89,7 +89,7 @@ M.defaults = {
         },
         -- Where answers are shown. `width` is a fraction of the editor (<= 1) or columns.
         sidebar = { width = 0.35, position = "right" },
-        -- Border for conduit floats. nil: prompts follow 'winborder'.
+        -- Border for conduit floats. nil: the prompt is a plain ASCII box, others follow 'winborder'.
         border = nil,
         -- Replace or add components by name (see :h conduit-components).
         components = {},

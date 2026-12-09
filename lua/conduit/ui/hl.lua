@@ -12,9 +12,6 @@ local GROUPS = {
     ConduitTitle = { link = "FloatTitle" },
     ConduitAgent = { link = "Title" },
     ConduitContext = { link = "Comment" },
-    ConduitModeAuto = { link = "Special" },
-    ConduitModeEdit = { link = "DiagnosticWarn" },
-    ConduitModeAsk = { link = "DiagnosticInfo" },
     ConduitHintKey = { link = "Special" },
     ConduitHintDesc = { link = "Comment" },
     ConduitPlaceholder = { link = "Comment" },
@@ -54,7 +51,6 @@ local GLYPHS = {
         answer = "?",
         edit = "~",
         change = "±",
-        agent = "",
     },
     ascii = {
         model = "",
@@ -69,14 +65,12 @@ local GLYPHS = {
         answer = "?",
         edit = "~",
         change = "+",
-        agent = "",
     },
     nerd = {
         model = "󰚩",
         effort = "󰓅",
         thought_level = "󰓅",
         mode = "󰘳",
-        agent = "󰚩 ",
     },
 }
 
@@ -145,13 +139,6 @@ end
 function M.prompt_width(win)
     local avail = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) - 4 or vim.o.columns
     return model.prompt_width(config.options.ui.inline.width, avail, vim.o.columns)
-end
-
----Title chunk for the agent, with an icon when `ui.icons` is on.
----@param name string
----@return [string, string]
-function M.agent_chunk(name)
-    return { (" %s%s "):format(M.glyph("agent"), name), "ConduitAgent" }
 end
 
 ---Footer chunks for key hints, e.g. `{ { "<CR>", "send" }, { "q", "close" } }`.

@@ -59,8 +59,7 @@ sees unsaved changes and its edits land in buffers you can undo.
 
 Select some lines and press your inline key (or run `:'<,'>Conduit`). A small
 prompt opens under the selection with `@` completion. Its title shows the
-agent, the mode, the model and effort the request will use, and the lines it's
-about.
+model and effort the request will use, then the mode.
 
 - **Auto** (default): the agent decides. Ask for a change and the selection is
   rewritten in place as one undoable change; ask a question and the answer
@@ -69,8 +68,8 @@ about.
   prompt with `!` (edit) or `?` (ask).
 
 In the prompt, `<CR>` sends, `<S-CR>` adds a line, and `<C-c>` (insert) or
-`q` / `<Esc>` (normal) closes it. Its title shows the agent, mode, model and
-effort; set those with `:Conduit option`. While the agent works, a spinner and
+`q` / `<Esc>` (normal) closes it. Set the model and effort with
+`:Conduit option`. While the agent works, a spinner and
 its name sit above the lines.
 
 If the request needs changes to other files, the agent makes them with its own
@@ -264,7 +263,7 @@ require("conduit").setup({
     spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
     inline = { width = { min = 40, max = 84 } },  -- the prompt
     sidebar = { width = 0.35, position = "right" }, -- fraction of the editor, or columns
-    border = nil,          -- nil follows 'winborder'
+    border = nil,          -- nil: ASCII box for the prompt, 'winborder' elsewhere
     components = {},       -- see :h conduit-components
   },
   inline = {

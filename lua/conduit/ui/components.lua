@@ -59,25 +59,21 @@ define({
     end,
 })
 
----Inline prompt title. Props: `agent?`, `mode?`, `mode_hl?`, `model?`, `effort?`, `range`.
+---Inline prompt title, one plain line: `model/effort · mode`. Empty when
+---there's nothing to show. Props: `model?`, `effort?`, `mode?`.
 define({
     name = "PromptTitle",
     render = function(p)
-        local out = {} ---@type conduit.Spans
-        if p.agent then
-            out[#out + 1] = hl.agent_chunk(p.agent)
-        end
-        if p.mode then
-            out[#out + 1] = { (" %s "):format(p.mode), p.mode_hl }
-        end
         local opts = vim.tbl_filter(function(v)
-            return v ~= nil and v ~= ""
-        end, { p.model, p.effort })
-        if #opts > 0 then
-            out[#out + 1] = { (" %s "):format(table.concat(opts, "/")), "ConduitMuted" }
+            return v ~= ""
+        end, { p.model or "", p.effort or "" })
+        local parts = vim.tbl_filter(function(v)
+            return v ~= ""
+        end, { table.concat(opts, "/"), p.mode or "" })
+        if #parts == 0 then
+            return {}
         end
-        out[#out + 1] = { (" %s "):format(p.range), "ConduitContext" }
-        return out
+        return { { (" %s "):format(table.concat(parts, " · ")), "ConduitBorder" } }
     end,
 })
 

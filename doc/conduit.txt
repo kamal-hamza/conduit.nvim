@@ -88,7 +88,8 @@ UI ~
   `ui.sidebar`            `width` (fraction of the editor, or columns) and
                         `position` ("right" or "left") of the answer sidebar.
   `ui.inline.width`       Width of the inline prompt.
-  `ui.border`             Border for floats; nil follows 'winborder'.
+  `ui.border`             Border for floats. nil: the inline prompt is a plain
+                          ASCII box (`+-|`), other floats follow 'winborder'.
 History ~
   `history.enabled`       Keep the history (|conduit-history|).
   `history.max_entries`   Most entries kept per project.
@@ -141,8 +142,8 @@ mode), `-answer`, `-sidebar`, `-history`, `-cancel`, `-model`, `-options`.
 4. INLINE REQUESTS                                            *conduit-inline*
 
 Select lines and run `:'<,'>Conduit` (or a <Plug> mapping). A floating prompt
-opens under the selection with `@` completion. Its title shows the agent, the
-mode, the model and effort, and the lines.
+opens under the selection with `@` completion. Its title shows the model and
+effort, then the mode.
 
   Auto    The agent decides: a change rewrites the lines in place as one
           undoable change; a question opens the answer in the sidebar.
@@ -150,8 +151,8 @@ mode, the model and effort, and the lines.
   Ask     Always answer. Start the prompt with `?`.
 
 In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-c>
-(insert) or `q` / <Esc> (normal) closes it. The title shows the agent, mode,
-model and effort (set them with `:Conduit option`). While the agent works, a
+(insert) or `q` / <Esc> (normal) closes it. Set the model and effort with
+`:Conduit option`. While the agent works, a
 spinner and its name sit above the lines. Changes the request needs in other files are made by the
 agent's own tools and reviewed in those files (|conduit-review|).
 
@@ -313,7 +314,7 @@ built-in.
 
   HelpFloat     title, entries, query?         (returns lines)
   Picker        model                          (returns lines)
-  PromptTitle   agent?, mode?, mode_hl?, model?, effort?, range
+  PromptTitle   agent?, mode?, model?, effort?
   HistoryLine   entry, now, cursor?
 
                                                          *conduit-highlights*
@@ -323,10 +324,7 @@ Highlight groups, all defined with `default` links:
   ConduitBorder         FloatBorder     Float border
   ConduitTitle          FloatTitle      Float titles
   ConduitAgent          Title           Agent name
-  ConduitContext        Comment         File and lines in the prompt title
-  ConduitModeAuto       Special         Mode label: Auto
-  ConduitModeEdit       DiagnosticWarn  Mode label: Edit
-  ConduitModeAsk        DiagnosticInfo  Mode label: Ask
+  ConduitContext        Comment         File and lines in history lists
   ConduitHintKey        Special         Keys in hints
   ConduitHintDesc       Comment         Descriptions in hints
   ConduitPlaceholder    Comment         Command input hints

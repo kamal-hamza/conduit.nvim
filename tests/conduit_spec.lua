@@ -563,7 +563,6 @@ end)
 test("prompt: floating input submits its text and closes", function()
     local got
     local buf, win = require("conduit.ui.prompt").open({
-        title = "Edit",
         on_submit = function(text)
             got = text
         end,
@@ -681,18 +680,17 @@ test("prompt: <C-t> cycles the mode and prefixes override it", function()
 
     local got_mode
     local buf, win = require("conduit.ui.prompt").open({
-        title = "Lines 1-2",
         mode = "auto",
         on_submit = function(_, mode)
             got_mode = mode
         end,
     })
     vim.cmd.stopinsert()
-    assert(chunks_text(win, "title"):find("Auto", 1, true), chunks_text(win, "title"))
+    assert(chunks_text(win, "title"):find("auto", 1, true), chunks_text(win, "title"))
     vim.api.nvim_buf_call(buf, function()
         vim.fn.maparg("<C-t>", "n", false, true).callback()
     end)
-    assert(chunks_text(win, "title"):find("Edit", 1, true), chunks_text(win, "title"))
+    assert(chunks_text(win, "title"):find("edit", 1, true), chunks_text(win, "title"))
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "do it" })
     vim.api.nvim_buf_call(buf, function()
         vim.fn.maparg("<CR>", "n", false, true).callback()
@@ -707,27 +705,27 @@ test("prompt: title shows agent, mode and context; prefixes update it live", fun
     vim.cmd.enew()
     local code_win = vim.api.nvim_get_current_win()
     local buf, win = require("conduit.ui.prompt").open({
-        title = "init.lua:3-5",
-        agent = "mock",
         mode = "auto",
         anchor = { win = code_win, first = 0, last = 0 },
         on_submit = function() end,
     })
     vim.cmd.stopinsert()
     local title = chunks_text(win, "title")
-    assert(title:find("mock", 1, true) and title:find("Auto", 1, true), title)
-    assert(title:find("init.lua:3-5", 1, true), title)
+    -- One plain line in a plain ASCII box.
+    assert(title == " auto ", title)
+    local border = vim.api.nvim_win_get_config(win).border --[[@as string[] ]]
+    assert(border[1] == "+" and border[2] == "-" and border[4] == "|", vim.inspect(border))
     -- Minimal: no footer, and nothing drawn in the empty input.
     assert(chunks_text(win, "footer") == "", chunks_text(win, "footer"))
     assert(#vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, {}) == 0, "no placeholder")
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "? why" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    assert(chunks_text(win, "title"):find("Ask", 1, true), chunks_text(win, "title"))
+    assert(chunks_text(win, "title"):find("ask", 1, true), chunks_text(win, "title"))
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "!fix" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    assert(chunks_text(win, "title"):find("Edit", 1, true), chunks_text(win, "title"))
+    assert(chunks_text(win, "title"):find("edit", 1, true), chunks_text(win, "title"))
 
     vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
@@ -809,7 +807,7 @@ test("highlights: conduit groups survive :colorscheme", function()
     vim.cmd.colorscheme("default")
     local pending = vim.api.nvim_get_hl(0, { name = "ConduitInlinePending" })
     assert(pending.link == "CursorLine", vim.inspect(pending))
-    assert(vim.api.nvim_get_hl(0, { name = "ConduitModeEdit" }).link == "DiagnosticWarn")
+    assert(vim.api.nvim_get_hl(0, { name = "ConduitReviewDelete" }).link == "DiffDelete")
 end)
 
 test("mcp: builds stdio and http servers in ACP shape", function()
@@ -1138,8 +1136,6 @@ test("prompt: title shows the request's model and effort", function()
         },
     }
     local _, win = require("conduit.ui.prompt").open({
-        title = "init.lua:1",
-        agent = "mock",
         mode = "auto",
         anchor = { win = code_win, first = 0, last = 0 },
         options = function()
@@ -1148,7 +1144,7 @@ test("prompt: title shows the request's model and effort", function()
         on_submit = function() end,
     })
     vim.cmd.stopinsert()
-    assert(chunks_text(win, "title"):find("FAST/LOW", 1, true), chunks_text(win, "title"))
+    assert(chunks_text(win, "title") == " FAST/LOW · auto ", chunks_text(win, "title"))
     vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
 end)
@@ -1539,8 +1535,10 @@ test("options: legacy modes and models; bypass modes are refused", function()
 end)
 
 test("mentions: typing @ opens completion in the prompt", function()
-    local buf = require("conduit.ui.prompt").open({ title = "test", on_submit = function() end })
+    local buf, win = require("conduit.ui.prompt").open({ on_submit = function() end })
     vim.cmd.stopinsert()
+    -- No mode and no options (a follow-up): no title at all.
+    assert(chunks_text(win, "title") == "", chunks_text(win, "title"))
     local items ---@type { col: integer, list: table[] }?
     local orig = vim.fn.complete
     require("conduit.mentions.completion").clear_path_cache()
@@ -2205,7 +2203,6 @@ end
 test("commands: typing / at the start of the prompt completes agent commands", function()
     local s = session_with_commands()
     local buf = require("conduit.ui.prompt").open({
-        title = "test",
         commands = function()
             return s.agent:get_commands(s.session_id)
         end,
@@ -2249,7 +2246,6 @@ end)
 test("blink: / completes agent commands with their input hint", function()
     local s = session_with_commands()
     local buf = require("conduit.ui.prompt").open({
-        title = "test",
         commands = function()
             return s.agent:get_commands(s.session_id)
         end,
