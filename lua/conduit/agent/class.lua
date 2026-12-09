@@ -1,6 +1,8 @@
 --- The Agent class, shared by the files that add its methods: `agent` (process
 --- and sessions), `agent.options`, `agent.requests` (agent→client requests) and
 --- `agent.terminals`.
+local acp = require("conduit.acp")
+
 ---@class conduit.SessionHandler
 ---@field on_update fun(self, update: table)
 ---@field request_permission fun(self, params: table, respond: fun(err: table?, result: any), reason: string?)
@@ -38,15 +40,6 @@ local Agent = {}
 Agent.__index = Agent
 
 ---An ACP error (or any error) as one line of text.
----@param err table|string
----@return string
-function Agent.error_message(err)
-    if type(err) == "table" then
-        local msg = err.message or vim.inspect(err)
-        local details = type(err.data) == "table" and err.data.details
-        return details and ("%s: %s"):format(msg, details) or msg
-    end
-    return tostring(err)
-end
+Agent.error_message = acp.error_message
 
 return Agent

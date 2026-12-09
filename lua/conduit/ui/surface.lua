@@ -1,44 +1,15 @@
 --- Surfaces: adapters that draw component output into Neovim UI. Spans become
 --- statusline strings (winbars, statuslines), extmark chunks (virtual text and
 --- lines, overlays), float titles, or the lines of a scratch buffer.
+local model = require("conduit.model")
+
 local M = {}
 
----@param s string
----@return string
-local function escape(s)
-    return (s:gsub("%%", "%%%%"))
-end
-
 ---Spans as a statusline string (`%#Group#text`). `raw` spans pass through.
----@param spans conduit.Spans
----@return string
-function M.statusline(spans)
-    local out = {}
-    for _, span in ipairs(spans) do
-        local text = span[1]
-        if not span.raw then
-            text = escape(text)
-            if span[2] then
-                text = ("%%#%s#%s%%*"):format(span[2], text)
-            end
-        end
-        out[#out + 1] = text
-    end
-    return table.concat(out)
-end
+M.statusline = model.statusline
 
 ---Spans as `{ text, hl }` chunks for extmarks and float titles.
----@param spans conduit.Spans
----@return [string, string?][]
-function M.chunks(spans)
-    local out = {}
-    for _, span in ipairs(spans) do
-        if not span.raw then
-            out[#out + 1] = { span[1], span[2] }
-        end
-    end
-    return out
-end
+M.chunks = model.chunks
 
 ---A window's winbar. Output is `conduit.Spans`.
 ---@param win fun(): integer? The window, looked up on every draw

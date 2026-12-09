@@ -2,6 +2,8 @@
 --- each file is snapshotted before a running edit first names it, and reviewed
 --- once the call finishes. Agents write files themselves, so this is the only
 --- way to keep the text from before their edits.
+local acp = require("conduit.acp")
+local diff = require("conduit.diff")
 local fs = require("conduit.fs")
 local review = require("conduit.review")
 local review_lines = require("conduit.review.lines")
@@ -22,8 +24,9 @@ local M = {}
 ---@type table<string, conduit.ReviewTool>
 local tools = {}
 
-local EDIT_KINDS = { edit = true, delete = true, move = true } ---@type table<string, true?>
-local DONE = { completed = true, failed = true } ---@type table<string, true?>
+local DONE = acp.tool.DONE
+-- Review trusts what a call says it edits: its locations and diffs, not its raw input.
+local REVIEWED_SOURCES = { location = true, diff = true }
 
 ---@param handler conduit.SessionHandler
 ---@param path string
@@ -39,38 +42,9 @@ end
 ---@param tool conduit.ReviewTool
 ---@return string[]
 local function tool_paths(tool)
-    local out = {} ---@type string[]
-    for _, loc in ipairs(type(tool.locations) == "table" and tool.locations or {}) do
-        if type(loc) == "table" and type(loc.path) == "string" and loc.path ~= "" then
-            table.insert(out, absolute_canonical_path(tool.handler, loc.path))
-        end
-    end
-    for _, item in ipairs(type(tool.content) == "table" and tool.content or {}) do
-        if type(item) == "table" and item.type == "diff" and type(item.path) == "string" then
-            table.insert(out, absolute_canonical_path(tool.handler, item.path))
-        end
-    end
-    return out
-end
-
----@param tool conduit.ReviewTool
----@return boolean
-local function is_edit_tool(tool)
-    if tool.kind and EDIT_KINDS[tool.kind] then
-        return true
-    end
-    for _, item in ipairs(type(tool.content) == "table" and tool.content or {}) do
-        if type(item) == "table" and item.type == "diff" then
-            return true
-        end
-    end
-    return false
-end
-
----@param text string
----@return string
-local function strip_trailing_newline(text)
-    return (text:gsub("\n$", ""))
+    return vim.tbl_map(function(path)
+        return absolute_canonical_path(tool.handler, path)
+    end, acp.tool.paths_from(tool, REVIEWED_SOURCES))
 end
 
 ---The baseline was taken after the agent wrote the file (it can write before
@@ -80,40 +54,25 @@ end
 ---@param tool conduit.ReviewTool
 ---@return boolean rebuilt
 local function rebuild_baseline(file, tool)
-    local lines = review_lines.current_lines(file)
-    local text = table.concat(lines, "\n")
-    local rebuilt = false
-    local content = type(tool.content) == "table" and tool.content or {}
-    for i = #content, 1, -1 do
-        local d = content[i]
+    local edits = {} ---@type conduit.ReportedEdit[]
+    for _, d in ipairs(acp.tool.diffs(tool)) do
         if
-            type(d) == "table"
-            and d.type == "diff"
-            and type(d.path) == "string"
+            type(d.path) == "string"
             and type(d.newText) == "string"
             and absolute_canonical_path(tool.handler, d.path) == file.path
         then
-            local new = strip_trailing_newline(d.newText)
-            if type(d.oldText) ~= "string" then
-                -- The call created the file.
-                if text == new then
-                    file.existed, file.baseline = false, {}
-                    return true
-                end
-            elseif d.oldText ~= d.newText then
-                local s, e = text:find(new, 1, true)
-                -- Only when the new text is there once: undoing another copy would corrupt the file.
-                if s and e and not text:find(new, e + 1, true) then
-                    text = text:sub(1, s - 1) .. strip_trailing_newline(d.oldText) .. text:sub(e + 1)
-                    rebuilt = true
-                end
-            end
+            table.insert(edits, { old_text = type(d.oldText) == "string" and d.oldText or nil, new_text = d.newText })
         end
     end
-    if rebuilt then
-        file.baseline = review_lines.split_lines(text .. "\n")
+    local before, created = diff.undo_edits(table.concat(review_lines.current_lines(file), "\n"), edits)
+    if created then
+        file.existed, file.baseline = false, {}
+        return true
+    elseif before then
+        file.baseline = review_lines.split_lines(before .. "\n")
+        return true
     end
-    return rebuilt
+    return false
 end
 
 ---@param tool conduit.ReviewTool
@@ -139,7 +98,7 @@ end
 
 ---@param tool conduit.ReviewTool
 local function track_tool(tool)
-    if not is_edit_tool(tool) then
+    if not acp.tool.is_edit(tool) then
         return
     end
     local running = not (tool.status and DONE[tool.status])

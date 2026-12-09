@@ -37,6 +37,21 @@ Actions) runs lint plus tests on Neovim stable and nightly.
 Type checking uses **emmylua_ls** with `.luarc.json`. There's no CLI step in
 CI, but changes must not introduce EmmyLua diagnostics (see the guidelines).
 
+## Pure modules
+
+Logic that doesn't need the editor lives in its own directory, as plain
+functions: data in, data out. They don't touch `vim.api`, `vim.fn`, `vim.uv`,
+files or the config; whatever they'd need from the editor comes in as an
+argument (a path resolver, a display function, a fuzzy matcher). That makes
+them easy to read and to test with plain tables (`tests/unit/`). Each
+directory's `init.lua` lists what it offers; the work is in the files next to it.
+
+`text`, `diff`, `shell`, `acp`, `policy`, `input`, `prompt`, `record` and
+`model` are pure. The rest of the code gathers what they need (config, roots,
+buffer lines) and applies their results, e.g. `sandbox.paths.ctx()` builds the
+context every `policy` decision takes. When you add logic that doesn't need the
+editor, put it in one of these, with a unit test, and keep the caller thin.
+
 ## Layout
 
 ```
@@ -50,6 +65,18 @@ lua/conduit/
   config.lua            Defaults and setup()
   agents.lua            Agent registry: one conduit.Agent per configured name, created on
                         first use (get, get_or_create, inline_name, stop_all)
+  text/                 [pure] Lines, UTF-8 repair, terminal output, code blocks, ages
+  diff/                 [pure] Hunks, unified diffs, accept/reject one hunk, undo reported edits
+  shell/                [pure] Split command lines, tool/terminal argv, quoting, bwrap/sandbox-exec
+  acp/                  [pure] Protocol as data: options, usage, tool calls, permissions, MCP
+                        payloads, session messages, display terminals, JSON-RPC framing
+  policy/               [pure] Sandbox decisions (paths, commands, terminals, tool calls,
+                        modes, session _meta) against a conduit.PolicyCtx
+  input/                [pure] Prompt text: @ mention tokens, / commands, ?/! prefix, ranking
+  prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
+  record/               [pure] History entries and reviewed files: merging, labels, markdown,
+                        scopes, quickfix items, outcomes
+  model/                [pure] Headless models (picker, help, history list), spans, window sizes
   rpc.lua               JSON-RPC transport over vim.system stdio
   agent/                ACP client, one conduit.Agent class split by topic:
     class.lua           The class table and types the other files add methods to
@@ -57,12 +84,12 @@ lua/conduit/
     options.lua         Session options: store, apply defaults, set (through the sandbox)
     requests.lua        Agent→client fs/* and request_permission, through the sandbox
     terminals.lua       terminal/* requests and display terminals from tool call _meta
-  sandbox/
+  sandbox/              Applies `policy` with the current config and roots
     init.lua            Permission requests (tool calls), session _meta, bypass guard, describe
-    paths.lua           enabled(), roots, is_inside_roots, check_paths
-    commands.lua        Command policy: split a line, allow/deny/ask by pattern
-    isolation.lua       OS isolation (sandbox-exec, bwrap) and the command environment
-  options.lua           Session options: ACP configOptions + legacy modes/models
+    paths.lua           enabled(), roots, ctx() for the policy, is_inside_roots, check_paths
+    commands.lua        check_command / check_terminal with the current context
+    isolation.lua       Which OS sandbox exists, writable dirs, wrapping, the command environment
+  options.lua           Picking a session option with vim.ui.select (parsing is `acp.options`)
   fs.lua                fs/read_text_file, fs/write_text_file, current_text (buffers first)
   review/
     init.lua            Per-file baselines, hunks, accept/reject, quickfix; records agent
@@ -82,7 +109,6 @@ lua/conduit/
     init.lua            Inline requests (the only entry point): start, follow-ups, options
     job.lua             A request in flight: auto/edit/ask routing, edits applied in
                         place, answers to the sidebar
-    prompts.lua         What's sent to the agent, and reading <replace> replies
   history/
     init.lua            Per-project history (JSONL): store and record entries
     revert.lua          Undo an edit or change while the file still holds it
@@ -94,8 +120,8 @@ lua/conduit/
   ui/components.lua     Built-in components (HelpFloat, Picker, PromptTitle, HistoryLine)
   ui/surface.lua        Surfaces: spans → statusline strings, extmarks, float titles, buffers
   ui/status.lua         Status model (model, effort, mode, context) + change events
-  ui/headless/          Headless models: picker, options, help, history
-  ui/picker_float.lua   Keyboard picker view (j/k, 1-9, /) over the headless picker
+  ui/headless/options.lua Session options model: cycle, set, open the picker
+  ui/picker_float.lua   Keyboard picker view (j/k, 1-9, /) over `model.picker`
   ui/help_float.lua     g? key list view
   ui/history_float.lua  :Conduit history list view
   ui/prompt.lua         Floating prompt (modes, @ completion)
@@ -106,6 +132,7 @@ lua/conduit/
   ui/render.lua         markview.nvim integration
 tests/
   run.lua               Minimal test runner (test(), wait_for())
+  unit/<module>_spec.lua  Unit tests for the pure modules (no setup, no agent)
   conduit_spec.lua      The suite
   mock_agent.lua        Scripted ACP agent the suite talks to
 doc/conduit.txt         Vimdoc; keep in sync with README.md
@@ -120,7 +147,7 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   state lives on the agent (`agent.options[sid]`), not on handlers.
 - Every inline request opens its own session and closes it when the request is
   over (an edit lands, or the sidebar moves on from an answer).
-- `Job:_detect_reply_kind()` (`inline/job.lua`) decides from the first few streamed characters whether the
+- `Job:_detect_reply_kind()` (`inline/job.lua`, via `prompt.classify`) decides from the first few streamed characters whether the
   reply is an edit (`<replace>` + fenced block + `</replace>`) or an answer.
   Edits are applied when the turn ends; answers stream into `ui/sidebar.lua`.
   The sidebar shows one source at a time: a live job or a history entry.
@@ -140,11 +167,14 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   text into a text block plus one block per `@` mention.
 - UI is components + headless models. Components are pure `render(props)` →
   spans; surfaces draw them. Interactive state (pickers, help, history list)
-  lives in `ui/headless/*`; keys call model actions, views subscribe. Test the
-  models directly; test views through their spans or buffer lines.
+  lives in the `model` module (and `ui/headless/options.lua`); keys call model
+  actions, views subscribe. Test the models directly; test views through their
+  spans or buffer lines.
 
 ## Testing
 
+- Pure modules get unit tests in `tests/unit/<module>_spec.lua`: plain calls,
+  fake `resolve`/`display`/`fuzzy` functions, no setup. They run first.
 - Tests run against `tests/mock_agent.lua`, never a real agent. When you add
   protocol behaviour, teach the mock to exercise it and assert on the result.
 - `session()` / `send(s, text)` in the spec are a minimal session handler for

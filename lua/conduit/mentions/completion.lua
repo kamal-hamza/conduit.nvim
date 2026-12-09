@@ -2,7 +2,7 @@
 --- commands in prompt buffers, through blink.cmp or the native popup.
 local commands = require("conduit.commands")
 local config = require("conduit.config")
-local mentions = require("conduit.mentions")
+local input = require("conduit.input")
 local specials = require("conduit.mentions.specials")
 
 local M = {}
@@ -44,25 +44,10 @@ function M.project_paths(root)
         end
     end
 
-    local seen, dirs = {}, {}
-    for _, file in ipairs(files) do
-        local dir = vim.fn.fnamemodify(file, ":h")
-        while dir ~= "." and dir ~= "" and not seen[dir] do
-            seen[dir] = true
-            table.insert(dirs, dir .. "/")
-            dir = vim.fn.fnamemodify(dir, ":h")
-        end
-    end
-    table.sort(dirs)
+    local dirs = input.parent_dirs(files)
     cache = { root = root, time = vim.uv.now(), files = files, dirs = dirs }
     return files, dirs
 end
-
----@class conduit.MentionItem
----@field word string Text inserted after `@`
----@field kind "file"|"dir"|"buffer"|"special"
----@field detail? string
----@field path? string Absolute path, for files and directories
 
 ---@return table<string, true> Relative paths of listed file buffers
 local function open_buffers(root)
@@ -86,80 +71,24 @@ end
 function M.completion_items(query, root)
     root = root or vim.fn.getcwd()
     local files, dirs = M.project_paths(root)
-    local buffers = open_buffers(root)
-    local q = query:lower()
-    local out = {}
-
-    local names = vim.tbl_keys(specials.all)
-    table.sort(names)
-    for _, name in ipairs(names) do
-        if vim.startswith(name, q) then
-            table.insert(out, { word = name, kind = "special", detail = specials.all[name].description })
-        end
+    local descriptions = {} ---@type table<string, string>
+    for name, special in pairs(specials.all) do
+        descriptions[name] = special.description
     end
-
-    local function item(rel)
-        local dir = rel:sub(-1) == "/"
-        return {
-            word = rel,
-            kind = dir and "dir" or (buffers[rel] and "buffer" or "file"),
-            path = vim.fs.joinpath(root, rel),
-            detail = buffers[rel] and "open buffer" or (not dir and mentions.is_image_name(rel) and "image" or nil),
-        }
-    end
-
-    if query == "" then
-        -- Nothing typed yet: open buffers, then top-level directories.
-        local rels = vim.tbl_keys(buffers)
-        table.sort(rels)
-        for _, rel in ipairs(rels) do
-            table.insert(out, item(rel))
-        end
-        for _, dir in ipairs(dirs) do
-            if not dir:sub(1, -2):find("/", 1, true) then
-                table.insert(out, item(dir))
-            end
-        end
-        return vim.list_slice(out, 1, M.max_items)
-    end
-
-    -- Rank fuzzy matches: path prefix, then file name prefix, then the rest; directories and buffers first in each.
-    local all = vim.list_extend(vim.list_extend({}, dirs), files)
-    local matched = vim.fn.matchfuzzy(all, query, { limit = M.max_items * 3 })
-    local ranked = {}
-    for i, rel in ipairs(matched) do
-        local lower = rel:lower()
-        local base = vim.fs.basename(rel:gsub("/$", "")):lower()
-        local tier = vim.startswith(lower, q) and 0 or (vim.startswith(base, q) and 1 or 2)
-        local boost = rel:sub(-1) == "/" and 0 or (buffers[rel] and 1 or 2)
-        table.insert(ranked, { rel = rel, key = tier * 10 + boost, i = i })
-    end
-    table.sort(ranked, function(a, b)
-        if a.key ~= b.key then
-            return a.key < b.key
-        end
-        return a.i < b.i
-    end)
-    for _, r in ipairs(ranked) do
-        table.insert(out, item(r.rel))
-        if #out >= M.max_items then
-            break
-        end
-    end
-    return out
+    return input.completion_items(query, {
+        root = root,
+        files = files,
+        dirs = dirs,
+        buffers = open_buffers(root),
+        specials = descriptions,
+        max = M.max_items,
+        fuzzy = function(list, q, limit)
+            return vim.fn.matchfuzzy(list, q, { limit = limit })
+        end,
+    })
 end
 
----If the text before the cursor ends in a mention being typed, return the
----1-based byte index of its `@` and the text typed after it.
----@param before string
----@return integer?, string?
-function M.typed_mention(before)
-    local start, _, query = before:find("@(" .. mentions.PATH_CHARS .. "*)$")
-    if not start or (start > 1 and not before:sub(start - 1, start - 1):match("%s")) then
-        return nil
-    end
-    return start, query
-end
+M.typed_mention = input.typed_mention
 
 ---@param item conduit.MentionItem
 ---@return string icon, string? hl

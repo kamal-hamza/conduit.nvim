@@ -4,6 +4,7 @@
 ---@class (partial) conduit.Agent
 local Agent = require("conduit.agent.class")
 local Terminal = require("conduit.terminal")
+local acp = require("conduit.acp")
 local config = require("conduit.config")
 local log = require("conduit.log")
 local sandbox = require("conduit.sandbox")
@@ -15,7 +16,7 @@ local sandbox_isolation = require("conduit.sandbox.isolation")
 ---@param respond fun(err: table?, result: any)
 function Agent:_handle_terminal_request(method, params, respond)
     if not config.options.terminal.enabled then
-        return respond({ code = -32601, message = "Method not found: " .. method })
+        return respond({ code = acp.session.METHOD_NOT_FOUND, message = "Method not found: " .. method })
     end
     local sid = params.sessionId
     if method == "terminal/create" then
@@ -23,7 +24,10 @@ function Agent:_handle_terminal_request(method, params, respond)
     end
     local term = self.terminals[params.terminalId]
     if not term or not term.spawned or term.released or term.session_id ~= sid then
-        return respond({ code = -32602, message = "Unknown terminal: " .. tostring(params.terminalId) })
+        return respond({
+            code = acp.session.INVALID_PARAMS,
+            message = "Unknown terminal: " .. tostring(params.terminalId),
+        })
     end
     if method == "terminal/output" then
         respond(nil, term:acp_output())
@@ -38,7 +42,7 @@ function Agent:_handle_terminal_request(method, params, respond)
         term:release()
         respond(nil, vim.empty_dict())
     else
-        respond({ code = -32601, message = "Method not found: " .. method })
+        respond({ code = acp.session.METHOD_NOT_FOUND, message = "Method not found: " .. method })
     end
 end
 
@@ -53,10 +57,13 @@ function Agent:_create_terminal(params, respond)
     local argv, shown = Terminal.argv_from_request(params)
     local exe = argv and argv[1]
     if not argv or not exe then
-        return respond({ code = -32602, message = "missing command" })
+        return respond({ code = acp.session.INVALID_PARAMS, message = "missing command" })
     elseif vim.fn.executable(exe) == 0 then
         -- Checked here: wrapped in the OS sandbox, a missing command would only fail later.
-        return respond({ code = -32603, message = ("could not run %s: executable not found"):format(exe) })
+        return respond({
+            code = acp.session.INTERNAL_ERROR,
+            message = ("could not run %s: executable not found"):format(exe),
+        })
     end
     local function report_terminal(term)
         if session and session.on_terminal then
@@ -68,7 +75,7 @@ function Agent:_create_terminal(params, respond)
         local term = Terminal.new("refused", { session_id = sid, command = shown })
         term.refused = reason
         report_terminal(term)
-        respond({ code = -32603, message = ("blocked by the conduit sandbox: %s"):format(reason) })
+        respond({ code = acp.session.INTERNAL_ERROR, message = ("blocked by the conduit sandbox: %s"):format(reason) })
     end
     local wrapped, isolated, wrap_err, unavailable = sandbox_isolation.wrap_command(argv, cwd)
     if not wrapped then
@@ -79,7 +86,10 @@ function Agent:_create_terminal(params, respond)
         local id = "term-" .. self.terminal_count
         local term, err = Terminal.spawn(id, params, cwd, { argv = wrapped, isolated = isolated })
         if not term then
-            return respond({ code = -32603, message = ("could not run %s: %s"):format(params.command, err) })
+            return respond({
+                code = acp.session.INTERNAL_ERROR,
+                message = ("could not run %s: %s"):format(params.command, err),
+            })
         end
         term.decision = decision
         log.debug(("%s: terminal %s runs %s%s"):format(self.name, id, shown, isolated and " (isolated)" or ""))
@@ -87,18 +97,12 @@ function Agent:_create_terminal(params, respond)
         report_terminal(term)
         respond(nil, { terminalId = id })
     end
-    local decision, reason = sandbox_commands.check_command(shown, cwd)
+    local decision, reason = sandbox_commands.check_terminal(shown, cwd, {
+        sets_env = type(params.env) == "table" and #params.env > 0,
+        unavailable = unavailable,
+    })
     if decision == "deny" then
         return refuse_request(reason or "denied")
-    end
-    if decision == "allow" and type(params.env) == "table" and #params.env > 0 then
-        -- Variables like GIT_EXTERNAL_DIFF make allowed commands run other programs.
-        decision, reason = "ask", "sets environment variables"
-    end
-    if unavailable == "ask" then
-        -- No OS sandbox: even allowed commands need a yes, since nothing contains them.
-        decision = "ask"
-        reason = (reason and (reason .. "; ") or "") .. "no OS sandbox (sandbox-exec or bwrap) is installed"
     end
     if decision == "ask" then
         return sandbox.ask_user(self.name, ("run `%s`"):format(shown), reason, function(ok)
@@ -117,28 +121,23 @@ end
 ---@param sid string
 ---@param meta table
 function Agent:_track_display_terminal(sid, meta)
-    local info = meta.terminal_info or meta.terminal_output or meta.terminal_output_delta or meta.terminal_exit
-    local id = type(info) == "table" and info.terminal_id
-    if type(id) ~= "string" then
+    local update = acp.terminal.display_update(meta)
+    if not update then
         return
     end
-    local term = self.terminals[id]
+    local term = self.terminals[update.id]
     if not term then
-        term = Terminal.new(id, { session_id = sid })
-        self.terminals[id] = term
+        term = Terminal.new(update.id, { session_id = sid })
+        self.terminals[update.id] = term
     end
-    if type(meta.terminal_output) == "table" and type(meta.terminal_output.data) == "string" then
-        term:set_output(meta.terminal_output.data)
+    if update.output then
+        term:set_output(update.output)
     end
-    if type(meta.terminal_output_delta) == "table" and type(meta.terminal_output_delta.data) == "string" then
-        term:append_output(meta.terminal_output_delta.data)
+    if update.delta then
+        term:append_output(update.delta)
     end
-    if type(meta.terminal_exit) == "table" then
-        local exit = meta.terminal_exit
-        term:record_exit({
-            exitCode = type(exit.exit_code) == "number" and math.floor(exit.exit_code) or nil,
-            signal = type(exit.signal) == "string" and exit.signal or nil,
-        })
+    if update.exit then
+        term:record_exit(update.exit)
     end
 end
 

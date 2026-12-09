@@ -1,0 +1,40 @@
+-- conduit.text: pure string helpers.
+local text = require("conduit.text")
+
+test("text: split and join lines keep the final newline", function()
+    local lines, eol = text.split_lines("a\nb\n")
+    assert(vim.deep_equal(lines, { "a", "b" }) and eol)
+    lines, eol = text.split_lines("a\nb")
+    assert(vim.deep_equal(lines, { "a", "b" }) and not eol)
+    assert(text.join_lines({ "a", "b" }) == "a\nb\n")
+    assert(text.join_lines({}) == "")
+end)
+
+test("text: first line, clipped lines and ages", function()
+    assert(text.first_line("  run tests\nand more") == "run tests")
+    assert(text.clip_lines({ "a", "b", "c" }, 2) == "a\nb\n… (1 more)")
+    assert(text.clip_lines({ "a" }, 2) == "a")
+    assert(text.age(5) == "now" and text.age(120) == "2m" and text.age(7200) == "2h" and text.age(172800) == "2d")
+end)
+
+test("text: utf8 repair and byte tails start on whole characters", function()
+    assert(text.sanitize_utf8("ok") == "ok")
+    assert(text.sanitize_utf8("é") == "é")
+    assert(text.sanitize_utf8("a\255b") == "a\239\191\189b")
+    local tail, truncated = text.tail_bytes("aé", 1)
+    assert(tail == "" and truncated)
+    tail, truncated = text.tail_bytes("abc", 5)
+    assert(tail == "abc" and not truncated)
+end)
+
+test("text: display lines strip escapes and keep progress bars' last state", function()
+    local lines = text.display_lines("\27[31mred\27[0m\n10%\r100%\n")
+    assert(vim.deep_equal(lines, { "red", "100%" }), vim.inspect(lines))
+end)
+
+test("text: code blocks in markdown", function()
+    local md = "x\n```lua\na\n```\ny\n```\nb\nc\n```"
+    assert(vim.deep_equal(text.last_code_block(md), { "b", "c" }))
+    assert(text.last_code_block("no code") == nil)
+    assert(text.streamed_code_lines("<replace>\n```lua\none\ntwo\nthr") == 2)
+end)

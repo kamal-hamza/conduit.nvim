@@ -1,4 +1,5 @@
 --- Newline-delimited JSON-RPC 2.0 over a child process' stdio.
+local acp = require("conduit.acp")
 local log = require("conduit.log")
 
 ---@class conduit.Rpc
@@ -18,11 +19,6 @@ Rpc.__index = Rpc
 ---@field on_notification? fun(method: string, params: any)
 ---@field on_stderr? fun(data: string)
 ---@field on_exit? fun(code: integer, signal: integer)
-
--- JSON null decodes to nil rather than vim.NIL, so missing and null fields read the same.
-local function decode(line)
-    return pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-end
 
 ---@param cmd string[]
 ---@param opts conduit.RpcOpts
@@ -75,7 +71,7 @@ end
 function Rpc:request(method, params, cb)
     if self.closed then
         if cb then
-            cb({ code = -32603, message = "agent process is not running" })
+            cb({ code = acp.session.INTERNAL_ERROR, message = "agent process is not running" })
         end
         return
     end
@@ -92,32 +88,26 @@ function Rpc:notify(method, params)
 end
 
 function Rpc:_on_stdout(data)
-    self.buf = self.buf .. data
-    while true do
-        local nl = self.buf:find("\n", 1, true)
-        if not nl then
-            break
-        end
-        local line = self.buf:sub(1, nl - 1):gsub("\r$", "")
-        self.buf = self.buf:sub(nl + 1)
-        if line ~= "" then
-            local ok, msg = decode(line)
-            if ok and type(msg) == "table" then
-                -- A failing handler mustn't strand the lines after it until the agent writes again.
-                local handled, err = pcall(self._dispatch, self, msg)
-                if not handled then
-                    log.error("handling an agent message failed: " .. tostring(err))
-                end
-            elseif self.opts.on_stderr then
-                -- Agents sometimes leak logs onto stdout; surface them as stderr.
-                self.opts.on_stderr(line)
+    local lines
+    lines, self.buf = acp.jsonrpc.take_lines(self.buf .. data)
+    for _, line in ipairs(lines) do
+        local msg = acp.jsonrpc.decode(line)
+        if msg then
+            -- A failing handler mustn't strand the lines after it until the agent writes again.
+            local handled, err = pcall(self._dispatch, self, msg)
+            if not handled then
+                log.error("handling an agent message failed: " .. tostring(err))
             end
+        elseif self.opts.on_stderr then
+            -- Agents sometimes leak logs onto stdout; surface them as stderr.
+            self.opts.on_stderr(line)
         end
     end
 end
 
 function Rpc:_dispatch(msg)
-    if msg.method and msg.id ~= nil then
+    local kind = acp.jsonrpc.kind(msg)
+    if kind == "request" then
         local id = msg.id
         local responded = false
         local function respond(err, result)
@@ -132,17 +122,17 @@ function Rpc:_dispatch(msg)
             end
         end
         if not self.opts.on_request then
-            return respond({ code = -32601, message = "Method not found: " .. msg.method })
+            return respond({ code = acp.session.METHOD_NOT_FOUND, message = "Method not found: " .. msg.method })
         end
         local ok, err = pcall(self.opts.on_request, msg.method, msg.params or {}, respond)
         if not ok then
-            respond({ code = -32603, message = tostring(err) })
+            respond({ code = acp.session.INTERNAL_ERROR, message = tostring(err) })
         end
-    elseif msg.method then
+    elseif kind == "notification" then
         if self.opts.on_notification then
             self.opts.on_notification(msg.method, msg.params or {})
         end
-    elseif msg.id ~= nil then
+    elseif kind == "response" then
         local cb = self.pending[msg.id]
         self.pending[msg.id] = nil
         if cb then
@@ -156,7 +146,7 @@ function Rpc:_on_exit(code, signal)
     local pending = self.pending
     self.pending = {}
     for _, cb in pairs(pending) do
-        cb({ code = -32603, message = ("agent exited (code %d)"):format(code) })
+        cb({ code = acp.session.INTERNAL_ERROR, message = ("agent exited (code %d)"):format(code) })
     end
     if self.opts.on_exit then
         self.opts.on_exit(code, signal)

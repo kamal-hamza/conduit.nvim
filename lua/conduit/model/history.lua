@@ -1,7 +1,7 @@
 --- Headless history list: entries, a scope (this buffer or the whole
 --- project), a filter and a cursor, plus the actions the list's keys run.
-local store = require("conduit.ui.headless.store")
-local view = require("conduit.history.view")
+local record = require("conduit.record")
+local store = require("conduit.model.store")
 
 local M = {}
 
@@ -16,7 +16,7 @@ local M = {}
 ---@class conduit.HistoryModelOpts
 ---@field entries conduit.HistoryEntry[] Newest first
 ---@field file? string The buffer's file, for the "buffer" scope
----@field scope? conduit.HistoryScope Default: `history.view.default_scope`
+---@field scope? conduit.HistoryScope Default: `record.default_scope`
 ---@field actions? conduit.HistoryActions
 
 ---@class conduit.HistoryModel: conduit.Store
@@ -42,7 +42,7 @@ function M.new(opts)
         actions = opts.actions or {},
     }, History)
     store.init(self)
-    self.scope = opts.scope or view.default_scope(opts.entries, opts.file)
+    self.scope = opts.scope or record.default_scope(opts.entries, opts.file)
     self:_refilter()
     return self
 end
@@ -50,15 +50,7 @@ end
 function History:_refilter()
     local q = self.query:lower()
     self.filtered = vim.tbl_filter(function(e)
-        if not view.in_scope(e, self.scope, self.file) then
-            return false
-        end
-        return q == ""
-            or e.prompt:lower():find(q, 1, true) ~= nil
-            or e.file:lower():find(q, 1, true) ~= nil
-            or (e.text or ""):lower():find(q, 1, true) ~= nil
-            or (e.diff or ""):lower():find(q, 1, true) ~= nil
-            or e.kind == q
+        return record.in_scope(e, self.scope, self.file) and record.matches_query(e, q)
     end, self.entries)
     self.cursor = math.max(1, math.min(self.cursor, #self.filtered))
 end

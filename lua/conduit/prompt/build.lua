@@ -1,5 +1,5 @@
---- The text sent to the agent for an inline request, and how to read its reply.
-local commands = require("conduit.commands")
+--- The text sent to the agent for an inline request.
+local input = require("conduit.input")
 
 local M = {}
 
@@ -30,21 +30,8 @@ This continues an earlier conversation about the same lines:
 %s
 </conversation>]]
 
--- Replies that start with this are edits (see `Job:_detect_reply_kind`).
-M.REPLACE = "<replace>"
-
----Pull the replacement out of a reply: the body of `<replace>…</replace>` if
----present, then everything between the first opening fence and the last
----closing fence, so code that itself contains fences survives.
----@param text string
----@return string
-function M.extract_replacement(text)
-    text = text:match("<replace>(.-)</replace>") or text:match("<replace>(.*)$") or text
-    return text:match("```+[^\n]*\n(.*)\n```+") or vim.trim(text)
-end
-
 ---The prompt for a request: its text, extra content blocks, and the mode it really runs in.
----@param opts conduit.InlineOpts
+---@param opts { instruction: string, continues?: { text?: string } }
 ---@param mode conduit.InlineMode
 ---@param where { line1: integer, line2: integer, path: string, ft: string, code: string }
 ---@return string text, table[]? extra, conduit.InlineMode mode
@@ -52,7 +39,7 @@ function M.build(opts, mode, where)
     local context = CONTEXT:format(opts.instruction, where.line1, where.line2, where.path, where.ft, where.code)
     if opts.continues then
         return PROMPTS.ask .. CONTINUE:format(opts.continues.text or "") .. context, nil, "ask"
-    elseif commands.split_command(opts.instruction) then
+    elseif input.split_command(opts.instruction) then
         -- An agent command only runs when the prompt starts with it: send it unwrapped, the selection attached.
         local selection = ("<context name=%q>\nLines %d-%d of `%s`:\n````%s\n%s\n````\n</context>"):format(
             "selection",

@@ -2,6 +2,7 @@
 --- buffers. Registered automatically when blink.cmp is loaded; see `mentions.completion.attach_completion`.
 local commands = require("conduit.commands")
 local completion = require("conduit.mentions.completion")
+local input = require("conduit.input")
 local mentions = require("conduit.mentions")
 local specials = require("conduit.mentions.specials")
 
@@ -93,12 +94,7 @@ function Source.resolve(_, item, callback)
     local data = item.data or {}
     local doc
     if data.kind == "command" then
-        local cmd = data.command
-        local hint = commands.input_hint(cmd)
-        doc = ("**/%s**%s"):format(cmd.name, hint and (" `" .. hint .. "`") or "")
-        if type(cmd.description) == "string" and cmd.description ~= "" then
-            doc = doc .. "\n\n" .. cmd.description
-        end
+        doc = input.command_doc(data.command)
     elseif data.kind == "special" then
         doc = ("**@%s**: %s"):format(data.word, specials.all[data.word].description)
     elseif data.kind == "dir" then

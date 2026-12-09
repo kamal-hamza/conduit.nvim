@@ -4,18 +4,13 @@
 --- that and the file now is shown as hunks to accept or reject: accepting moves
 --- the baseline forward, rejecting puts the baseline's lines back.
 local config = require("conduit.config")
+local diff = require("conduit.diff")
 local fs = require("conduit.fs")
 local history = require("conduit.history")
+local record = require("conduit.record")
 local review_lines = require("conduit.review.lines")
 
 local M = {}
-
----A change between the baseline and the current text, as `vim.text.diff` indices.
----@class conduit.ReviewHunk
----@field old_start integer 1-based first baseline line; with `old_count` 0, the line the new lines follow
----@field old_count integer
----@field new_start integer 1-based first current line; with `new_count` 0, the line the removed lines followed
----@field new_count integer
 
 ---Who made a change: a session handler and one of its tool calls.
 ---@class conduit.ReviewSource
@@ -86,18 +81,9 @@ end
 local function compute_hunks(file)
     local lines, exists = review_lines.current_lines(file)
     file.exists = exists
-    local diff_fn = vim.text.diff or rawget(vim, "diff")
     local a = file.existed and review_lines.join_lines(file.baseline) or ""
     local b = exists and review_lines.join_lines(lines) or ""
-    if a == b then
-        return {}
-    end
-    local indices = diff_fn(a, b, { result_type = "indices" }) --[[@as integer[][] ]]
-    local hunks = {} ---@type conduit.ReviewHunk[]
-    for _, h in ipairs(indices) do
-        table.insert(hunks, { old_start = h[1], old_count = h[2], new_start = h[3], new_count = h[4] })
-    end
-    return hunks
+    return diff.hunks(a, b)
 end
 
 ---Whether the file has something to review.
@@ -130,29 +116,25 @@ local function net_diff(file)
     local lines, exists = review_lines.current_lines(file)
     local a = file.existed and review_lines.join_lines(file.original) or ""
     local b = exists and review_lines.join_lines(lines) or ""
-    if a == b then
-        return ""
-    end
-    local diff_fn = vim.text.diff or rawget(vim, "diff")
-    return diff_fn(a, b, { result_type = "unified", ctxlen = 3 }) --[[@as string]]
+    return diff.unified(a, b, 3)
 end
 
 ---Record (or update) the file's entry in the history, while its changes wait for review.
 ---@param file conduit.ReviewFile
 ---@param handler? conduit.SessionHandler
 function M.record_pending(file, handler)
-    local diff = net_diff(file)
+    local changes = net_diff(file)
     if file.history_id then
         return history.patch_entry(
             file.history_id,
-            { diff = diff, deleted_file = file.existed and not file.exists or nil },
+            { diff = changes, deleted_file = file.existed and not file.exists or nil },
             file.path
         )
     end
     local h = handler --[[@as { history?: { text: string }[], agent?: { name: string } }?]]
     file.history_id = history.record_change({
         file = file.path,
-        diff = diff,
+        diff = changes,
         before = file.existed and review_lines.join_lines(file.original) or nil,
         created = not file.existed,
         deleted_file = file.existed and not file.exists,
@@ -165,8 +147,7 @@ end
 local function forget_file(file)
     if file.history_id then
         local kept = net_diff(file)
-        local outcome = kept == "" and "rejected" or file.outcomes.rejected and "partial" or "accepted"
-        history.patch_entry(file.history_id, { outcome = outcome, kept = kept })
+        history.patch_entry(file.history_id, { outcome = record.file_outcome(kept, file.outcomes), kept = kept })
     end
     M.files[file.path] = nil
     local buf = fs.find_buf(file.path)
@@ -356,16 +337,7 @@ end
 ---@return conduit.ReviewHunk?
 function M.hunk_at(path, lnum)
     local file = M.files[fs.canonical_path(path)] ---@type conduit.ReviewFile?
-    if not file then
-        return nil
-    end
-    for _, h in ipairs(file.hunks) do
-        local first = math.max(h.new_start, 1)
-        local last = h.new_count > 0 and h.new_start + h.new_count - 1 or first
-        if lnum >= first and lnum <= last then
-            return h
-        end
-    end
+    return file and diff.hunk_at(file.hunks, lnum)
 end
 
 ---Accept a hunk, or the whole file: the agent's text becomes the baseline.
@@ -380,16 +352,7 @@ function M.accept(path, hunk)
     if not hunk or file.existed ~= file.exists then
         return forget_file(file)
     end
-    local lines = review_lines.current_lines(file)
-    local new = vim.list_slice(lines, hunk.new_start, hunk.new_start + hunk.new_count - 1)
-    -- With no old lines, `old_start` is the line the new ones follow.
-    local at = hunk.old_count > 0 and hunk.old_start or hunk.old_start + 1
-    for _ = 1, hunk.old_count do
-        table.remove(file.baseline, at)
-    end
-    for i, line in ipairs(new) do
-        table.insert(file.baseline, at + i - 1, line)
-    end
+    file.baseline = diff.accept_hunk(file.baseline, review_lines.current_lines(file), hunk)
     M.refresh_file(file.path)
 end
 
@@ -427,25 +390,17 @@ function M.reject(path, hunk)
     if not hunk or file.existed ~= file.exists or file.conflict or file.gone then
         return restore_baseline(file)
     end
-    local old = vim.list_slice(file.baseline, hunk.old_start, hunk.old_start + hunk.old_count - 1)
-    -- With no new lines, `new_start` is the line the removed ones followed.
-    local first = hunk.new_count > 0 and hunk.new_start - 1 or hunk.new_start
+    local first, count, old = diff.reject_hunk(file.baseline, hunk)
     local lines, _, buf = review_lines.current_lines(file)
     if buf then
         local modified = vim.bo[buf].modified
-        vim.api.nvim_buf_set_lines(buf, first, first + hunk.new_count, false, old)
+        vim.api.nvim_buf_set_lines(buf, first, first + count, false, old)
         if not modified then
             review_lines.write_buf_to_disk(buf)
         end
     else
         local _, eol = review_lines.read_disk(file.path)
-        for _ = 1, hunk.new_count do
-            table.remove(lines, first + 1)
-        end
-        for i, line in ipairs(old) do
-            table.insert(lines, first + i, line)
-        end
-        review_lines.write_disk(file.path, lines, eol)
+        review_lines.write_disk(file.path, diff.splice(lines, first, count, old), eol)
     end
     M.refresh_file(file.path)
 end
@@ -511,23 +466,7 @@ end
 ---Quickfix items: one per hunk, or one per created or deleted file.
 ---@return vim.quickfix.entry[]
 function M.qf_items()
-    local items = {} ---@type vim.quickfix.entry[]
-    for _, file in ipairs(M.changed_files()) do
-        local note = file.conflict and " (conflict: the buffer has unsaved changes)" or ""
-        if file.existed ~= file.exists then
-            local what = file.exists and "created by the agent" or "deleted by the agent"
-            table.insert(items, { filename = file.path, lnum = 1, text = what .. note })
-        else
-            for _, h in ipairs(file.hunks) do
-                table.insert(items, {
-                    filename = file.path,
-                    lnum = math.max(h.new_start, 1),
-                    text = ("+%d −%d%s"):format(h.new_count, h.old_count, note),
-                })
-            end
-        end
-    end
-    return items
+    return record.review_qf_items(M.changed_files())
 end
 
 ---Open the changes waiting for review in the quickfix list.

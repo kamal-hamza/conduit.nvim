@@ -5,10 +5,10 @@
 ---@class (partial) conduit.Agent
 local Agent = require("conduit.agent.class")
 local Rpc = require("conduit.rpc")
+local acp = require("conduit.acp")
 local config = require("conduit.config")
 local log = require("conduit.log")
 local mcp = require("conduit.mcp")
-local options = require("conduit.options")
 local review_tracking = require("conduit.review.tracking")
 local sandbox = require("conduit.sandbox")
 local status = require("conduit.ui.status")
@@ -18,9 +18,8 @@ require("conduit.agent.options")
 require("conduit.agent.requests")
 require("conduit.agent.terminals")
 
-local PROTOCOL_VERSION = 1
-local AUTH_REQUIRED = -32000
-local NOT_FOUND = -32002
+local AUTH_REQUIRED = acp.session.AUTH_REQUIRED
+local NOT_FOUND = acp.session.NOT_FOUND
 
 ---Optional session features an agent may advertise in `sessionCapabilities`.
 ---Requests are one-shot sessions, so only `close` matters.
@@ -83,24 +82,19 @@ function Agent:start(cb)
     end
     self.rpc = rpc
 
-    rpc:request("initialize", {
-        protocolVersion = PROTOCOL_VERSION,
-        clientCapabilities = {
-            fs = { readTextFile = true, writeTextFile = true },
-            terminal = config.options.terminal.enabled,
-            -- Agents that run commands themselves (Claude, Codex) report output in tool call `_meta` instead.
-            _meta = { terminal_output = true, terminal_output_delta = true },
-        },
-        clientInfo = { name = "conduit.nvim", version = config.version },
-    }, function(e, result)
-        if e then
-            rpc:stop()
-            return self:_finish_start("initialize failed: " .. Agent.error_message(e))
+    rpc:request(
+        "initialize",
+        acp.session.initialize_params(config.options.terminal.enabled, config.version),
+        function(e, result)
+            if e then
+                rpc:stop()
+                return self:_finish_start("initialize failed: " .. Agent.error_message(e))
+            end
+            self.info = result or {}
+            self.state = "ready"
+            self:_finish_start(nil)
         end
-        self.info = result or {}
-        self.state = "ready"
-        self:_finish_start(nil)
-    end)
+    )
 end
 
 function Agent:_finish_start(err)
@@ -121,7 +115,7 @@ end
 ---@param cb fun(err: table?, result: any)
 function Agent:_request(method, params, cb)
     if not self.rpc then
-        return cb({ code = -32603, message = ("%s is not running"):format(self.name) })
+        return cb({ code = acp.session.INTERNAL_ERROR, message = ("%s is not running"):format(self.name) })
     end
     self.rpc:request(method, params, cb)
 end
@@ -130,9 +124,7 @@ end
 ---@param cap conduit.SessionCap
 ---@return boolean
 function Agent:has_session_capability(cap)
-    local caps = self.info and self.info.agentCapabilities or {}
-    local session_caps = caps.sessionCapabilities
-    return type(session_caps) == "table" and session_caps[cap] ~= nil
+    return acp.session.has_session_capability(self.info, cap)
 end
 
 ---Create a session (retrying once after authentication), record its options,
@@ -169,7 +161,7 @@ function Agent:new_session(cwd, handler, cb, overrides, opts)
                 return cb("session/new returned no session id")
             end
             self.sessions[sid] = handler
-            self:_store_options(sid, options.from_session(result))
+            self:_store_options(sid, acp.options.from_session(result))
             self:_apply_default_options(sid, defaults, function()
                 cb(nil, sid, result)
             end)
@@ -264,19 +256,19 @@ function Agent:_on_notification(method, params)
     if method == "session/update" then
         local sid, update = params.sessionId, params.update
         if update.sessionUpdate == "config_option_update" then
-            self:_store_options(sid, options.from_config_options(update.configOptions or {}))
+            self:_store_options(sid, acp.options.from_config_options(update.configOptions or {}))
         elseif update.sessionUpdate == "usage_update" then
-            local usage = status.parse_usage(update)
+            local usage = acp.usage.parse(update)
             if usage then
                 self.usage[sid] = usage
                 status.emit_change()
             end
         elseif update.sessionUpdate == "available_commands_update" then
-            local list = type(update.availableCommands) == "table" and update.availableCommands or {}
+            local list = acp.session.available_commands(update)
             self.commands[sid] = list
             self.last_commands = list
         elseif update.sessionUpdate == "current_mode_update" then
-            local mode = options.find_option(self:get_options(sid), "mode")
+            local mode = acp.options.find_option(self:get_options(sid), "mode")
             if mode then
                 mode.current = update.currentModeId
                 status.emit_change()

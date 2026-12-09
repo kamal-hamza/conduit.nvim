@@ -1103,7 +1103,7 @@ end)
 test("headless: picker filters, moves with counts and picks by number", function()
     local picked ---@type any
     local cancelled = false
-    local model = require("conduit.ui.headless.picker").new({
+    local model = require("conduit.model").picker.new({
         items = { { value = 1, label = "low" }, { value = 2, label = "medium" }, { value = 3, label = "high" } },
         current = 2,
         on_pick = function(item)

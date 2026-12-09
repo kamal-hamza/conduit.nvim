@@ -27,6 +27,9 @@ Makefile).
 - Require dependencies at the top of the file when they're always needed.
   Require lazily, inside the function, when the module is only needed on some
   paths or would create a cycle (`require("conduit.ui.permission").ask(...)`).
+- Logic that doesn't need the editor goes in a pure module (see AGENTS.md):
+  pass in what it would otherwise look up (a path resolver, an
+  `is_executable` check) so it stays testable with plain tables.
 - `plugin/conduit.lua` runs at startup for every user, so it must stay cheap:
   define commands and autocmds and defer everything else to `require` inside
   callbacks.
@@ -161,7 +164,9 @@ handle that's nil after the agent exits, an untyped field hiding a typo).
 
 ## Tests
 
-- Every behaviour change and bug fix gets a test in `tests/conduit_spec.lua`.
+- Every behaviour change and bug fix gets a test: in
+  `tests/unit/<module>_spec.lua` for pure modules, otherwise in
+  `tests/conduit_spec.lua`.
 - Drive real code paths. Stub only at edges: `vim.ui.select`, `vim.fn.complete`,
   and the agent (the mock).
 - Tests are typed code too: use `assert(...)` to narrow optionals rather than

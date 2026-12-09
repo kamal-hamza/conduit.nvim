@@ -2,9 +2,9 @@
 --- writes and permission requests, each through the sandbox first.
 ---@class (partial) conduit.Agent
 local Agent = require("conduit.agent.class")
+local acp = require("conduit.acp")
 local fs = require("conduit.fs")
 local log = require("conduit.log")
-local permission = require("conduit.ui.permission")
 local review_tracking = require("conduit.review.tracking")
 local sandbox = require("conduit.sandbox")
 local sandbox_paths = require("conduit.sandbox.paths")
@@ -21,7 +21,10 @@ function Agent:_guard_paths(paths, what, respond, fn)
     end
     local function refuse_request()
         log.debug(("%s: refused to %s: %s"):format(self.name, what, reason or ""))
-        respond({ code = -32603, message = ("blocked by the conduit sandbox: %s"):format(reason or what) })
+        respond({
+            code = acp.session.INTERNAL_ERROR,
+            message = ("blocked by the conduit sandbox: %s"):format(reason or what),
+        })
     end
     if decision == "deny" then
         return refuse_request()
@@ -60,12 +63,12 @@ function Agent:_on_request(method, params, respond)
     elseif method == "session/request_permission" then
         local session = self.sessions[params.sessionId]
         if not session then
-            return respond(nil, { outcome = { outcome = "cancelled" } })
+            return respond(nil, acp.session.permission_result(nil))
         end
         review_tracking.on_permission(session, params.toolCall)
         self:_handle_permission_request(session, params, respond)
     else
-        respond({ code = -32601, message = "Method not found: " .. method })
+        respond({ code = acp.session.METHOD_NOT_FOUND, message = "Method not found: " .. method })
     end
 end
 
@@ -76,10 +79,10 @@ end
 function Agent:_handle_permission_request(session, params, respond)
     local call = params.toolCall or {}
     local known = session.tools and session.tools[call.toolCallId]
-    local merged = permission.merge_tool_call(known, call)
+    local merged = acp.tool.merge(known, call)
     local decision, reason = sandbox.check_tool(merged, session.cwd)
     local id = type(call.toolCallId) == "string" and call.toolCallId or ""
-    local option = decision ~= "ask" and sandbox.permission_option_for(params.options, decision) or nil
+    local option = decision ~= "ask" and acp.permission.option_for(params.options, decision) or nil
     if decision == "deny" and not option then
         -- No way to say no once: cancelling the request refuses it too.
         option = { optionId = nil }
@@ -92,21 +95,11 @@ function Agent:_handle_permission_request(session, params, respond)
         if decision == "deny" then
             vim.notify(("[conduit] refused: %s"):format(reason or (merged.title or "tool call")), vim.log.levels.WARN)
         end
-        if not option.optionId then
-            return respond(nil, { outcome = { outcome = "cancelled" } })
-        end
-        return respond(nil, { outcome = { outcome = "selected", optionId = option.optionId } })
+        return respond(nil, acp.session.permission_result(option.optionId))
     end
     session:request_permission(params, function(err, result)
         if session.on_decision then
-            local chosen = result and result.outcome and result.outcome.optionId
-            local picked = "deny"
-            for _, o in ipairs(params.options or {}) do
-                if o.optionId == chosen and type(o.kind) == "string" and vim.startswith(o.kind, "allow") then
-                    picked = "allow"
-                end
-            end
-            session:on_decision(id, "asked: " .. picked, reason)
+            session:on_decision(id, "asked: " .. acp.session.permission_decision(params.options, result), reason)
         end
         respond(err, result)
     end, reason)

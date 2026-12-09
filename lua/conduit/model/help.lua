@@ -1,6 +1,6 @@
 --- Headless help: the keys of one surface, filterable. The `HelpFloat` view
 --- renders it for `g?`.
-local store = require("conduit.ui.headless.store")
+local store = require("conduit.model.store")
 
 local M = {}
 

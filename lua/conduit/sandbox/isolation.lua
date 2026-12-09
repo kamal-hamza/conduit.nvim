@@ -3,6 +3,7 @@
 --- dirs, no network unless allowed, and optionally a minimal environment.
 local config = require("conduit.config")
 local paths = require("conduit.sandbox.paths")
+local shell = require("conduit.shell")
 
 local M = {}
 
@@ -61,38 +62,7 @@ function M.writable_dirs()
     return out
 end
 
----@param s string
----@return string
-local function sbpl_string(s)
-    -- Quote a path for the sandbox-exec profile language (backslashes and quotes escaped).
-    return '"' .. s:gsub("\\", "\\\\"):gsub('"', '\\"') .. '"'
-end
-
----The sandbox-exec profile: everything allowed except writes outside
----`writable` and, unless allowed, the network.
----@param writable string[]
----@param network boolean
----@return string
-function M.sandbox_exec_profile(writable, network)
-    local lines = {
-        "(version 1)",
-        "(allow default)",
-        "(deny file-write*)",
-        "(allow file-write*",
-    }
-    for _, dir in ipairs(writable) do
-        table.insert(lines, "  (subpath " .. sbpl_string(dir) .. ")")
-    end
-    vim.list_extend(lines, {
-        '  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper")',
-        '  (regex #"^/dev/fd/") (regex #"^/dev/ttys"))',
-    })
-    if not network then
-        table.insert(lines, "(deny network*)")
-        table.insert(lines, "(allow network* (remote unix-socket))")
-    end
-    return table.concat(lines, "\n")
-end
+M.sandbox_exec_profile = shell.sandbox_exec_profile
 
 ---Wrap `cmd` for `backend`.
 ---@param cmd string[]
@@ -101,23 +71,8 @@ end
 ---@return string[]
 function M.wrap_for_backend(cmd, backend, cwd)
     local iso = sandbox_config().isolation
-    local writable = M.writable_dirs()
-    if backend == "sandbox-exec" then
-        return vim.list_extend({ "sandbox-exec", "-p", M.sandbox_exec_profile(writable, iso.network) }, cmd)
-    end
-    local args = { "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--die-with-parent" }
-    for _, dir in ipairs(writable) do
-        vim.list_extend(args, { "--bind", dir, dir })
-    end
-    if not iso.network then
-        table.insert(args, "--unshare-net")
-    end
-    vim.list_extend(args, { "--chdir", cwd, "--" })
-    return vim.list_extend(args, cmd)
+    return shell.wrap_for_backend(cmd, backend, { writable = M.writable_dirs(), network = iso.network, cwd = cwd })
 end
-
--- Variables kept with `isolation.env = "minimal"`.
-local MINIMAL_ENV = { "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR" }
 
 ---The environment for a command: Neovim's (or the minimal set) plus `extra`.
 ---@param extra? table<string, string>
@@ -126,11 +81,7 @@ function M.command_env(extra)
     if not paths.enabled() or sandbox_config().isolation.env ~= "minimal" then
         return extra, false
     end
-    local env = {} ---@type table<string, string>
-    for _, name in ipairs(MINIMAL_ENV) do
-        env[name] = os.getenv(name)
-    end
-    return vim.tbl_extend("force", env, extra or {}), true
+    return shell.minimal_env(os.getenv, extra), true
 end
 
 ---How to run `cmd` for the agent: wrapped in the OS sandbox when isolation is

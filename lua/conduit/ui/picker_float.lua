@@ -4,7 +4,7 @@
 local component = require("conduit.ui.component")
 local help_float = require("conduit.ui.help_float")
 local hl = require("conduit.ui.hl")
-local picker_model = require("conduit.ui.headless.picker")
+local picker_model = require("conduit.model").picker
 local surface = require("conduit.ui.surface")
 
 local M = {}

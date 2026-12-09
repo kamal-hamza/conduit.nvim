@@ -6,10 +6,11 @@ local hl = require("conduit.ui.hl")
 local mentions = require("conduit.mentions")
 local permission = require("conduit.ui.permission")
 local prompt = require("conduit.ui.prompt")
-local prompts = require("conduit.inline.prompts")
+local prompts = require("conduit.prompt")
 local review = require("conduit.review")
 local sidebar = require("conduit.ui.sidebar")
 local spinner = require("conduit.ui.spinner")
+local text = require("conduit.text")
 
 local M = {}
 
@@ -155,17 +156,11 @@ function Job:_detect_reply_kind()
     if self.kind then
         return
     end
-    if self.mode == "edit" then
-        self.kind = "edit"
-        return
-    elseif self.mode == "ask" then
-        return self:_show_answer()
-    end
-    local head = self.text:gsub("^%s+", "")
-    if vim.startswith(head, prompts.REPLACE) then
-        self.kind = "edit"
-    elseif #head >= #prompts.REPLACE or not vim.startswith(prompts.REPLACE, head) then
+    local kind = prompts.classify(self.text, self.mode)
+    if kind == "answer" then
         self:_show_answer()
+    else
+        self.kind = kind
     end
 end
 
@@ -215,9 +210,7 @@ function Job:on_update(update)
                 sidebar.redraw_if_showing(self)
             end
         elseif self.kind == "edit" then
-            -- Completed lines inside the code block streamed so far.
-            local _, lines = (self.text:match("```[^\n]*\n(.*)$") or ""):gsub("\n", "")
-            self:_set_phase(("writing · %d %s"):format(lines, lines == 1 and "line" or "lines"))
+            self:_set_phase(prompts.edit_progress(self.text))
         end
     elseif kind == "agent_thought_chunk" then
         self:_set_phase("thinking…")
@@ -300,10 +293,9 @@ function Job:_on_turn_done(err)
     end
 
     if self.kind == "answer" then
-        if err then
-            self.text = self.text .. ("\n\n> error: %s"):format(err)
-        elseif self.cancelled then
-            self.text = self.text .. "\n\n> cancelled"
+        local suffix = prompts.answer_suffix(err, self.cancelled)
+        if suffix then
+            self.text = self.text .. suffix
             self.cancelled = false
         end
         self:_set_phase(nil)
@@ -333,7 +325,7 @@ function Job:_on_turn_done(err)
         end
         return vim.notify("[conduit] inline request produced nothing to apply", vim.log.levels.WARN)
     end
-    local lines = vim.split(prompts.extract_replacement(self.text), "\n", { plain = true })
+    local lines = prompts.replacement_lines(self.text)
     local path = review.reviews_inline_replies() and review.snapshot_buf(self, self.buf) or nil
     local old = vim.api.nvim_buf_get_lines(self.buf, first, last + 1, false)
     vim.api.nvim_buf_set_lines(self.buf, first, last + 1, false, lines)
@@ -388,7 +380,7 @@ end
 
 ---Replace the range with the last code block of the answer.
 function Job:apply_last_code_block()
-    local code = sidebar.last_code_block(self:_conversation_text())
+    local code = text.last_code_block(self:_conversation_text())
     local first, last = self:_selection_rows()
     if self.cleaned then
         return vim.notify("[conduit] that request is over", vim.log.levels.WARN)
@@ -417,10 +409,10 @@ function Job:follow_up(question)
     elseif not self.session_id or self.cleaned then
         return vim.notify("[conduit] the session has ended", vim.log.levels.WARN)
     end
-    local function send(text)
-        self.prior = self:_conversation_text() .. ("\n\n---\n\n**You:** %s\n\n"):format(text)
+    local function send(question_text)
+        self.prior = prompts.with_follow_up(self:_conversation_text(), question_text)
         self.text = ""
-        self:_send_turn(text, text)
+        self:_send_turn(question_text, question_text)
         sidebar.redraw_if_showing(self)
         self:_set_phase("thinking…")
     end

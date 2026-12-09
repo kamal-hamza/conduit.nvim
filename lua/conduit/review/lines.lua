@@ -1,24 +1,11 @@
 --- A reviewed file's text as lines: from its buffer or the disk, and back.
 local fs = require("conduit.fs")
+local text = require("conduit.text")
 
 local M = {}
 
----@param text string
----@return string[] lines, boolean eol
-function M.split_lines(text)
-    local lines = vim.split(text, "\n", { plain = true })
-    local eol = #lines > 1 and lines[#lines] == ""
-    if eol then
-        table.remove(lines)
-    end
-    return lines, eol
-end
-
----@param lines string[]
----@return string
-function M.join_lines(lines)
-    return #lines == 0 and "" or table.concat(lines, "\n") .. "\n"
-end
+M.split_lines = text.split_lines
+M.join_lines = text.join_lines
 
 ---@param path string
 ---@return string[]? lines, boolean eol Nil when the file can't be read
@@ -27,13 +14,13 @@ function M.read_disk(path)
     if not f then
         return nil, false
     end
-    local text = f:read("*a") or ""
+    local content = f:read("*a") or ""
     f:close()
     -- An empty file reads as one empty line, like an empty buffer.
-    if text == "" then
+    if content == "" then
         return { "" }, false
     end
-    return M.split_lines(text)
+    return M.split_lines(content)
 end
 
 ---@param path string

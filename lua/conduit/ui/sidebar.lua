@@ -7,8 +7,11 @@ local help_float = require("conduit.ui.help_float")
 local history = require("conduit.history")
 local history_view = require("conduit.history.view")
 local hl = require("conduit.ui.hl")
+local model = require("conduit.model")
+local record = require("conduit.record")
 local render = require("conduit.ui.render")
 local surface = require("conduit.ui.surface")
+local text = require("conduit.text")
 
 ---@class conduit.SidebarSource
 ---@field job? conduit.InlineJob A live inline request
@@ -31,15 +34,7 @@ local HELP = {
 }
 
 ---The last fenced code block in markdown `text`, if any.
----@param text string
----@return string[]?
-function M.last_code_block(text)
-    local code ---@type string?
-    for body in text:gmatch("```[^\n]*\n(.-)\n```") do
-        code = body
-    end
-    return code and vim.split(code, "\n", { plain = true })
-end
+M.last_code_block = text.last_code_block
 
 ---@return boolean
 function M.is_open()
@@ -75,14 +70,7 @@ local function step_answers(count)
     end
     local src = M.source
     local id = src.entry and src.entry.id or (src.job and src.job.history_id)
-    local at = 0
-    for i, e in ipairs(list) do
-        if e.id == id then
-            at = i
-            break
-        end
-    end
-    local target = list[math.max(1, math.min(#list, at + count))]
+    local target = record.step_entry(list, id, count)
     if target then
         M.show({ entry = target })
     end
@@ -177,11 +165,7 @@ end
 
 ---@return integer
 local function sidebar_width()
-    local w = config.options.ui.sidebar.width
-    if w <= 1 then
-        w = math.floor(vim.o.columns * w)
-    end
-    return math.max(20, math.min(math.floor(w), vim.o.columns - 20))
+    return model.sidebar_width(config.options.ui.sidebar.width, vim.o.columns)
 end
 
 ---Open the window (without entering it) if it isn't open.

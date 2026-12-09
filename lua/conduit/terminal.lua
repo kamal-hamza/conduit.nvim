@@ -6,6 +6,8 @@
 --- Spec: https://agentclientprotocol.com/protocol/terminals
 local config = require("conduit.config")
 local isolation = require("conduit.sandbox.isolation")
+local shell = require("conduit.shell")
+local text = require("conduit.text")
 
 local uv = vim.uv
 
@@ -78,60 +80,14 @@ function Terminal.new(id, opts)
     }, Terminal)
 end
 
----Drop leading UTF-8 continuation bytes, so a cut never starts mid-character.
----@param s string
----@return string
-local function drop_partial_utf8_prefix(s)
-    local i = 1
-    while i <= #s do
-        local b = s:byte(i)
-        if b < 0x80 or b >= 0xC0 then
-            break
-        end
-        i = i + 1
-    end
-    return i == 1 and s or s:sub(i)
-end
-
 ---Replace bytes that aren't valid UTF-8 with U+FFFD, so binary output can't
 ---produce invalid JSON.
----@param s string
----@return string
-function Terminal.sanitize_utf8(s)
-    if not s:find("[\128-\255]") then
-        return s
-    end
-    local out, i, n = {}, 1, #s
-    while i <= n do
-        local b = s:byte(i)
-        -- Sequence length from the lead byte; 0 for bytes that can't start one (continuations, 0xC0-0xC1, 0xF5+).
-        local len = b < 0x80 and 1 or b >= 0xF0 and b < 0xF5 and 4 or b >= 0xE0 and 3 or b >= 0xC2 and 2 or 0
-        local ok = len > 0 and i + len - 1 <= n
-        for j = i + 1, ok and i + len - 1 or 0 do
-            local c = s:byte(j)
-            if c < 0x80 or c >= 0xC0 then
-                ok = false
-                break
-            end
-        end
-        if ok then
-            out[#out + 1] = s:sub(i, i + len - 1)
-            i = i + len
-        else
-            out[#out + 1] = "\239\191\189"
-            i = i + 1
-        end
-    end
-    return table.concat(out)
-end
+Terminal.sanitize_utf8 = text.sanitize_utf8
 
 ---Keep only the newest `limit` bytes.
 function Terminal:_trim_output()
-    local all = table.concat(self.chunks)
-    if #all > self.limit then
-        all = drop_partial_utf8_prefix(all:sub(#all - self.limit + 1))
-        self.truncated = true
-    end
+    local all, truncated = text.tail_bytes(table.concat(self.chunks), self.limit)
+    self.truncated = self.truncated or truncated
     self.chunks, self.size = { all }, #all
 end
 
@@ -167,12 +123,8 @@ end
 ---Replace the whole output (a `terminal_output` snapshot).
 ---@param data string
 function Terminal:set_output(data)
-    self.chunks, self.size, self.truncated = {}, 0, false
-    if #data > self.limit then
-        data = drop_partial_utf8_prefix(data:sub(#data - self.limit + 1))
-        self.truncated = true
-    end
-    self.chunks, self.size = { data }, #data
+    local tail, truncated = text.tail_bytes(data, self.limit)
+    self.chunks, self.size, self.truncated = { tail }, #tail, truncated
     self:_notify_subscribers()
 end
 
@@ -259,56 +211,19 @@ function Terminal:release()
     self.waiters = {}
 end
 
----Whether `command` is a whole shell command line rather than an executable.
----@param command string
----@param args string[]
----@return boolean
-local function is_shell_line(command, args)
-    return #args == 0 and vim.fn.executable(command) == 0 and command:find("[%s;&|<>$`'\"*?()]") ~= nil
-end
-
----@param command string
----@param args string[]
----@return string
-local function command_label(command, args)
-    if #args == 0 then
-        return command
-    end
-    local parts = { command }
-    for _, a in ipairs(args) do
-        parts[#parts + 1] = a:find("[%s'\"]") and vim.fn.shellescape(a) or a
-    end
-    return table.concat(parts, " ")
-end
-
 ---The argv for a `terminal/create` request, and the command line to show.
 ---@param params table ACP `CreateTerminalRequest`
 ---@return string[]? argv, string shown
 function Terminal.argv_from_request(params)
-    local command = params.command
-    if type(command) ~= "string" or command == "" then
-        return nil, ""
-    end
-    local args = type(params.args) == "table" and params.args or {}
-    local shown = command_label(command, args)
-    if is_shell_line(command, args) then
-        -- Some agents send a whole shell line as the command.
-        return vim.fn.has("win32") == 1 and { "cmd.exe", "/s", "/c", command } or { "sh", "-c", command }, shown
-    end
-    return { command, unpack(args) }, shown
+    return shell.argv_from_request(params, {
+        is_executable = function(name)
+            return vim.fn.executable(name) == 1
+        end,
+        windows = vim.fn.has("win32") == 1,
+    })
 end
 
----The request's working directory, if absolute, else `default`.
----@param params table
----@param default string
----@return string
-function Terminal.cwd_from_request(params, default)
-    local cwd = params.cwd
-    if type(cwd) ~= "string" or not vim.startswith(cwd, "/") and not cwd:match("^%a:[/\\]") then
-        return default
-    end
-    return cwd
-end
+Terminal.cwd_from_request = shell.cwd_from_request
 
 ---Start a command for `terminal/create`.
 ---@param id string
@@ -384,22 +299,8 @@ function Terminal.spawn(id, params, cwd, opts)
 end
 
 ---Text for showing output in a buffer: no ANSI escapes, carriage returns
----resolved (progress bars keep their last state), as lines.
----@param s string
----@return string[]
-function Terminal.display_lines(s)
-    -- Strip CSI (colors, cursor moves) and OSC (titles, links) escape sequences.
-    s = s:gsub("\27%[[%d;?]*[ -/]*[@-~]", ""):gsub("\27%][^\7\27]*\7", ""):gsub("\r\n", "\n")
-    local lines = vim.split(s, "\n", { plain = true })
-    if lines[#lines] == "" then
-        lines[#lines] = nil
-    end
-    for i, line in ipairs(lines) do
-        -- Keep what follows the last \r (a progress bar's final state) and drop control characters.
-        lines[i] = (line:match("[^\r]*$") or line):gsub("[%z\1-\8\11-\31\127]", "")
-    end
-    return lines
-end
+---resolved, as lines.
+Terminal.display_lines = text.display_lines
 
 ---A short description of the exit, or nil while running or for a clean exit.
 ---@return string?

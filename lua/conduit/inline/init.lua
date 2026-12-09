@@ -4,14 +4,16 @@
 --- they're ready (as hunks to review); answers stream into the sidebar, which
 --- never takes focus. Each request runs in its own session and is kept in the
 --- history. This module starts requests; `inline.job` runs them and
---- `inline.prompts` holds what's sent.
+--- `conduit.prompt` holds what's sent.
 local Job = require("conduit.inline.job")
+local acp = require("conduit.acp")
 local agents = require("conduit.agents")
 local config = require("conduit.config")
 local history_view = require("conduit.history.view")
+local input = require("conduit.input")
 local options = require("conduit.options")
 local prompt = require("conduit.ui.prompt")
-local prompts = require("conduit.inline.prompts")
+local prompts = require("conduit.prompt")
 local sandbox = require("conduit.sandbox")
 local sidebar = require("conduit.ui.sidebar")
 
@@ -32,15 +34,8 @@ function M.options_for_new_request(agent)
     if not agent then
         return {}
     end
-    local list = vim.deepcopy(agent.last_options)
     local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
-    for key, value in pairs(defaults) do
-        local option = options.find_option(list, key)
-        if option then
-            option.current = value
-        end
-    end
-    return list
+    return acp.options.with_defaults(agent.last_options, defaults)
 end
 
 ---@class conduit.InlineOpts
@@ -180,7 +175,7 @@ function M.request(line1, line2, instruction, mode)
         end
     end
     if instruction and instruction ~= "" then
-        return run(prompt.parse_prefix(instruction, mode or "auto"))
+        return run(input.parse_prefix(instruction, mode or "auto"))
     end
     local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
     local lines = line1 == line2 and tostring(line1) or ("%d-%d"):format(line1, line2)
@@ -228,7 +223,7 @@ function M.set_default_option(key, value)
         vim.notify(("[conduit] %s = %s for new requests"):format(option.name or option.id, v), vim.log.levels.INFO)
     end
     if key and value then
-        local option = options.find_option(list, key)
+        local option = acp.options.find_option(list, key)
         if not option then
             return vim.notify(("[conduit] %s has no %q option"):format(agent.name, key), vim.log.levels.WARN)
         end

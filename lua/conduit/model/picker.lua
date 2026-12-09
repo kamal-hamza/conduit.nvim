@@ -1,6 +1,6 @@
 --- Headless picker: a list of items, a filter query and a cursor. Views (the
 --- `Picker` float, or any picker plugin) render it and call its actions.
-local store = require("conduit.ui.headless.store")
+local store = require("conduit.model.store")
 
 local M = {}
 

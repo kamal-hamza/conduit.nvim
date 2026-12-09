@@ -2,6 +2,7 @@
 --- `@diagnostics`. Turns them into ACP content blocks when sending; completion
 --- lives in `mentions.completion`.
 local fs = require("conduit.fs")
+local input = require("conduit.input")
 local specials = require("conduit.mentions.specials")
 
 local M = {}
@@ -13,7 +14,7 @@ M.max_image_bytes = 5 * 1024 * 1024
 M.max_dir_entries = 300
 
 -- Characters allowed in a mention; mentions end at whitespace.
-M.PATH_CHARS = "[^%s`'\"<>()%[%]{}]"
+M.PATH_CHARS = input.PATH_CHARS
 
 ---@class conduit.MentionCtx
 ---@field root string Directory relative paths resolve against
@@ -33,9 +34,8 @@ M.PATH_CHARS = "[^%s`'\"<>()%[%]{}]"
 function M.parse_mentions(text, root)
     root = root or vim.fn.getcwd()
     local out, seen = {}, {}
-    for token in (" " .. text):gmatch("%s@(" .. M.PATH_CHARS .. "+)") do
-        -- Allow trailing sentence punctuation: "look at @foo.lua."
-        for _, name in ipairs({ token, (token:gsub("[%.,;:!?]+$", "")) }) do
+    for _, names in ipairs(input.mention_tokens(text)) do
+        for _, name in ipairs(names) do
             local special = specials.all[name] ---@type conduit.Special?
             if special then
                 if not seen[name] then
@@ -83,19 +83,10 @@ function M.dir_listing(abs, rel)
     return ("Directory %s/ contains:\n%s"):format(rel, table.concat(entries, "\n"))
 end
 
--- File extensions that usually hold an image, for completion details.
-local IMAGE_EXTS = { png = true, jpg = true, jpeg = true, gif = true, webp = true }
-
----Whether `path` looks like an image from its extension (cheap, for completion).
----@param path string
----@return boolean
-function M.is_image_name(path)
-    return IMAGE_EXTS[(path:match("%.(%w+)$") or ""):lower()] == true
-end
+M.is_image_name = input.is_image_name
 
 ---The MIME type of an image file, from its signature, or nil if it isn't a
----PNG, JPEG, GIF or WebP image. Extensions are ignored so a mislabeled text
----file isn't sent as an image.
+---PNG, JPEG, GIF or WebP image.
 ---@param abs string
 ---@return string?
 function M.image_mime(abs)
@@ -105,15 +96,7 @@ function M.image_mime(abs)
     end
     local head = f:read(12) or ""
     f:close()
-    if head:sub(1, 8) == "\137PNG\r\n\26\n" then
-        return "image/png"
-    elseif head:sub(1, 3) == "\255\216\255" then
-        return "image/jpeg"
-    elseif head:sub(1, 6) == "GIF87a" or head:sub(1, 6) == "GIF89a" then
-        return "image/gif"
-    elseif head:sub(1, 4) == "RIFF" and head:sub(9, 12) == "WEBP" then
-        return "image/webp"
-    end
+    return input.image_mime(head)
 end
 
 ---@param abs string

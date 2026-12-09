@@ -1,7 +1,7 @@
 --- Headless session options: model, effort, mode and the live choices, with
 --- actions to cycle, set or pick a value. Views: the inline
 --- prompt title and statuslines; keys call the actions.
-local options = require("conduit.options")
+local acp = require("conduit.acp")
 
 local M = {}
 
@@ -20,31 +20,12 @@ end
 
 ---The value `count` steps after the current one, wrapping around (negative
 ---counts go backwards).
----@param option conduit.Option
----@param count integer
----@return string?
-function M.step_value(option, count)
-    local n = #option.choices
-    if n == 0 then
-        return nil
-    end
-    local index = 0
-    for i, c in ipairs(option.choices) do
-        if c.value == option.current then
-            index = i
-        end
-    end
-    if index == 0 then
-        -- Unknown current value: forward starts at the first, backward at the last.
-        index = count > 0 and 0 or 1
-    end
-    return option.choices[(index - 1 + count) % n + 1].value
-end
+M.step_value = acp.options.step_value
 
 ---@param key string
 ---@return conduit.Option?
 function Model:find(key)
-    return options.find_option(self.get(), key)
+    return acp.options.find_option(self.get(), key)
 end
 
 ---Move option `key` `count` steps (default 1; negative goes back).
@@ -96,7 +77,7 @@ function Model:open_picker(key)
     view.open({
         title = "Options",
         items = vim.tbl_map(function(o)
-            return { value = o, label = o.name, description = options.current_choice_name(o) }
+            return { value = o, label = o.name, description = acp.options.current_choice_name(o) }
         end, opts),
         on_pick = function(item)
             -- Open the value picker once this one has closed.

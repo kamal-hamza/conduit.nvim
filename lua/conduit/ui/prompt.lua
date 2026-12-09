@@ -1,10 +1,10 @@
 --- A small floating prompt with `@` mention completion, used instead of
 --- vim.ui.input for inline requests.
-local commands = require("conduit.commands")
 local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
 local help_float = require("conduit.ui.help_float")
 local hl = require("conduit.ui.hl")
+local input = require("conduit.input")
 local options = require("conduit.options")
 local options_model = require("conduit.ui.headless.options")
 local surface = require("conduit.ui.surface")
@@ -54,21 +54,7 @@ local function accept_completion()
 end
 
 ---A leading `?` forces ask mode and `!` forces edit mode.
----@param text string
----@param mode? conduit.InlineMode
----@return string text, conduit.InlineMode? mode
-function M.parse_prefix(text, mode)
-    if not mode then
-        return text, nil
-    end
-    local prefix, rest = text:match("^([?!])%s*(.*)$")
-    if prefix == "?" then
-        return rest or "", "ask"
-    elseif prefix == "!" then
-        return rest or "", "edit"
-    end
-    return text, mode
-end
+M.parse_prefix = input.parse_prefix
 
 ---Window-relative screen row (1-based) of 0-based buffer `row`, if visible.
 ---@param win integer
@@ -125,7 +111,7 @@ function M.open(opts)
     ---@return conduit.InlineMode?
     local function effective_mode()
         local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-        if mode and opts.commands and commands.split_command(first) then
+        if mode and opts.commands and input.split_command(first) then
             -- Agent commands run as-is and answer in a float (see `inline.run`).
             return "ask"
         end

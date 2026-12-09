@@ -1,7 +1,8 @@
 --- Sandbox paths: whether the sandbox is on, its roots (the working directory
---- plus `sandbox.roots`), and whether a path the agent names stays inside them.
+--- plus `sandbox.roots`), and the context the policy decides against.
 local config = require("conduit.config")
 local fs = require("conduit.fs")
+local policy = require("conduit.policy")
 
 local M = {}
 
@@ -12,7 +13,7 @@ end
 
 ---@return boolean
 function M.enabled()
-    return sandbox_config().enabled ~= false
+    return policy.is_enabled(sandbox_config())
 end
 
 ---Canonical roots: the working directory and `sandbox.roots`.
@@ -37,18 +38,31 @@ function M.absolute_path(path, cwd)
     return fs.canonical_path(path)
 end
 
+---@param path string
+---@return string
+local function display(path)
+    return vim.fn.fnamemodify(path, ":~")
+end
+
+---The context for policy decisions, now.
+---@param cwd? string
+---@return conduit.PolicyCtx
+function M.ctx(cwd)
+    return {
+        sandbox = sandbox_config(),
+        roots = M.roots(),
+        cwd = cwd,
+        resolve = M.absolute_path,
+        display = display,
+    }
+end
+
 ---Whether `path` is inside one of the roots.
 ---@param path string
 ---@param cwd? string
 ---@return boolean
 function M.is_inside_roots(path, cwd)
-    local abs = M.absolute_path(path, cwd)
-    for _, root in ipairs(M.roots()) do
-        if abs == root or vim.startswith(abs, root:gsub("/$", "") .. "/") then
-            return true
-        end
-    end
-    return false
+    return policy.is_inside_roots(M.absolute_path(path, cwd), M.roots())
 end
 
 ---Decide on paths the agent wants to touch.
@@ -56,16 +70,7 @@ end
 ---@param cwd? string
 ---@return conduit.Decision decision, string? reason
 function M.check_paths(paths, cwd)
-    if not M.enabled() then
-        return "allow"
-    end
-    for _, path in ipairs(paths) do
-        if not M.is_inside_roots(path, cwd) then
-            return sandbox_config().outside == "ask" and "ask" or "deny",
-                ("%s is outside the project"):format(vim.fn.fnamemodify(path, ":~"))
-        end
-    end
-    return "allow"
+    return policy.check_paths(paths, M.ctx(cwd))
 end
 
 return M

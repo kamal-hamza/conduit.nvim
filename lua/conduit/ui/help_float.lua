@@ -1,7 +1,7 @@
 --- The `HelpFloat` view: `g?` lists the keys of the current surface. Driven by
 --- a headless help model; `/` filters, `q`/`<Esc>` close.
 local component = require("conduit.ui.component")
-local help_model = require("conduit.ui.headless.help")
+local help_model = require("conduit.model").help
 local hl = require("conduit.ui.hl")
 local surface = require("conduit.ui.surface")
 

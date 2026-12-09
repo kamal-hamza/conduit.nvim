@@ -25,7 +25,10 @@ function _G.wait_for(cond, msg)
     end
 end
 
-for _, file in ipairs(vim.fn.glob("tests/*_spec.lua", false, true)) do
+-- Unit specs (pure functions, no setup) first, then the plugin's.
+local specs = vim.fn.glob("tests/unit/*_spec.lua", false, true)
+vim.list_extend(specs, vim.fn.glob("tests/*_spec.lua", false, true))
+for _, file in ipairs(specs) do
     dofile(file)
 end
 

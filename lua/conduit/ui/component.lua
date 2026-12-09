@@ -1,24 +1,17 @@
 --- React-style components. A component is a pure `render(props)` that returns
 --- spans (or lines of spans); a surface (see `conduit.ui.surface`) draws them.
 --- Data flows one way: props come from models (`conduit.ui.status`, the headless
---- models in `conduit.ui.headless`), and nothing reaches back up except the
+--- models in `conduit.model`), and nothing reaches back up except the
 --- callbacks a model hands down.
 ---
 --- Users can replace or add components with `ui.components`:
 --- `components = { Chip = function(props, builtin) return builtin(props) end }`.
 local config = require("conduit.config")
 local log = require("conduit.log")
+local model = require("conduit.model")
 local status = require("conduit.ui.status")
 
 local M = {}
-
----A run of text with an optional highlight group.
----@class conduit.Span
----@field [1] string
----@field [2]? string
----@field raw? boolean Statusline code (e.g. `%=`), passed through by statusline surfaces and dropped elsewhere
-
----@alias conduit.Spans conduit.Span[]
 
 ---@class conduit.ComponentSpec
 ---@field name string
@@ -66,38 +59,9 @@ function M.render(name, props)
 end
 
 ---Plain text of rendered spans (for tests and width calculations).
----@param spans conduit.Spans
----@return string
-function M.spans_text(spans)
-    local parts = {}
-    for _, span in ipairs(spans) do
-        if not span.raw then
-            parts[#parts + 1] = span[1]
-        end
-    end
-    return table.concat(parts)
-end
+M.spans_text = model.spans_text
 
----Cheap identity of a render result, so mounts only redraw when it changes.
----@param out table
----@return string
-local function render_key(out)
-    local parts = {}
-    local function collect_parts(t)
-        for _, v in ipairs(t) do
-            if type(v) == "table" then
-                if type(v[1]) == "string" then
-                    parts[#parts + 1] = v[1] .. "\1" .. (v[2] or "")
-                else
-                    parts[#parts + 1] = "\3"
-                    collect_parts(v)
-                end
-            end
-        end
-    end
-    collect_parts(out)
-    return table.concat(parts, "\0")
-end
+local render_key = model.render_key
 
 ---Where a component is drawn.
 ---@class conduit.Surface

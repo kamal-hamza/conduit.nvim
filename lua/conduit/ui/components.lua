@@ -2,6 +2,7 @@
 --- `conduit.ui.component` for how they are rendered and mounted.
 local component = require("conduit.ui.component")
 local hl = require("conduit.ui.hl")
+local text = require("conduit.text")
 
 local define = component.define
 local M = {}
@@ -80,18 +81,7 @@ define({
     end,
 })
 
----@param seconds integer
----@return string
-local function format_age(seconds)
-    if seconds < 60 then
-        return "now"
-    elseif seconds < 3600 then
-        return ("%dm"):format(seconds / 60)
-    elseif seconds < 86400 then
-        return ("%dh"):format(seconds / 3600)
-    end
-    return ("%dd"):format(seconds / 86400)
-end
+local format_age = text.age
 M.age = format_age
 
 local KIND_HL = { answer = "ConduitHistoryAnswer", edit = "ConduitHistoryEdit", change = "ConduitHistoryChange" }

@@ -1,15 +1,10 @@
 --- The status model: agent, model, effort, mode, state and context use for an
 --- agent session, and change notifications (the inline prompt title and the
 --- history read from here).
+local acp = require("conduit.acp")
 local log = require("conduit.log")
-local options = require("conduit.options")
 
 local M = {}
-
----@class conduit.Usage ACP `usage_update`
----@field used integer Tokens in context
----@field size integer Context window size
----@field cost? { amount: number, currency: string }
 
 ---@class conduit.StatusInfo
 ---@field agent string
@@ -61,19 +56,7 @@ function M.emit_change()
 end
 
 ---Normalize an ACP `usage_update`.
----@param update table
----@return conduit.Usage?
-function M.parse_usage(update)
-    local used, size = update.used, update.size
-    if type(used) ~= "number" or type(size) ~= "number" or size <= 0 then
-        return nil
-    end
-    local cost = type(update.cost) == "table" and update.cost or nil
-    if cost and (type(cost.amount) ~= "number" or type(cost.currency) ~= "string") then
-        cost = nil
-    end
-    return { used = math.floor(used), size = math.floor(size), cost = cost }
-end
+M.parse_usage = acp.usage.parse
 
 ---Status of session `sid` on `agent` (or of the agent alone, before a session).
 ---@param agent conduit.Agent
@@ -87,20 +70,11 @@ function M.session_status(agent, sid, state)
         state = state or (sid and "ready" or "not started"),
         options = opts,
     } ---@type conduit.StatusInfo
-    for field, key in pairs({ model = "model", effort = "thought_level", mode = "mode" }) do
-        local option = options.find_option(opts, key)
-        if option then
-            info[field] = options.current_choice_name(option)
-        end
-    end
+    local summary = acp.options.summary(opts)
+    info.model, info.effort, info.mode = summary.model, summary.effort, summary.mode
     local usage = sid and agent.usage and agent.usage[sid]
     if usage then
-        info.context = {
-            used = usage.used,
-            size = usage.size,
-            percent = math.floor(usage.used / usage.size * 100 + 0.5),
-            cost = usage.cost,
-        }
+        info.context = acp.usage.context(usage)
     end
     return info
 end

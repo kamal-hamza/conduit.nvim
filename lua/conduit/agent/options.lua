@@ -2,8 +2,8 @@
 --- the agent reports, applying configured defaults, and setting one.
 ---@class (partial) conduit.Agent
 local Agent = require("conduit.agent.class")
+local acp = require("conduit.acp")
 local log = require("conduit.log")
-local options = require("conduit.options")
 local sandbox = require("conduit.sandbox")
 local status = require("conduit.ui.status")
 
@@ -18,7 +18,7 @@ function Agent:_apply_default_options(sid, defaults, cb)
         if not key then
             return cb()
         end
-        local option = options.find_option(self.options[sid] or {}, key)
+        local option = acp.options.find_option(self.options[sid] or {}, key)
         if not option then
             log.warn(("%s has no %q option, ignoring default"):format(self.name, key))
             return apply_default_at(i + 1)
@@ -62,7 +62,7 @@ function Agent:set_option(sid, id, value, cb)
             log.error(err)
         end
     end
-    local option = options.find_option(self:get_options(sid), id)
+    local option = acp.options.find_option(self:get_options(sid), id)
     if not option then
         return cb(("unknown option %q"):format(id))
     end
@@ -70,20 +70,13 @@ function Agent:set_option(sid, id, value, cb)
     if refused then
         return cb(refused)
     end
-    local method, params
-    if option.legacy == "mode" then
-        method, params = "session/set_mode", { sessionId = sid, modeId = value }
-    elseif option.legacy == "model" then
-        method, params = "session/set_model", { sessionId = sid, modelId = value }
-    else
-        method, params = "session/set_config_option", { sessionId = sid, configId = option.id, value = value }
-    end
+    local method, params = acp.session.set_option_request(sid, option, value)
     self:_request(method, params, function(err, result)
         if err then
             return cb(Agent.error_message(err))
         end
         if result and result.configOptions then
-            self:_store_options(sid, options.from_config_options(result.configOptions))
+            self:_store_options(sid, acp.options.from_config_options(result.configOptions))
         else
             option.current = value
             status.emit_change()

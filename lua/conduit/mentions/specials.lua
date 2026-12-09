@@ -1,6 +1,10 @@
 --- Special `@` mentions that stand for context rather than a file:
 --- `@buffer`, `@selection`, `@diagnostics`, `@quickfix` and `@diff`.
+local text = require("conduit.text")
+
 local M = {}
+
+local clip_lines = text.clip_lines
 
 -- Longer diffs are cut, like files too large to embed.
 local MAX_DIFF_BYTES = 256 * 1024
@@ -12,18 +16,6 @@ local severity_names = { "error", "warning", "info", "hint" }
 ---@class conduit.Special
 ---@field description string
 ---@field resolve fun(ctx: conduit.MentionCtx): string? Context text, or nil if unavailable
-
----@param lines string[]
----@param max integer
----@return string
-local function clip_lines(lines, max)
-    if #lines > max then
-        local rest = #lines - max
-        lines = vim.list_slice(lines, 1, max)
-        table.insert(lines, ("… (%d more)"):format(rest))
-    end
-    return table.concat(lines, "\n")
-end
 
 ---@param buf integer
 ---@return string

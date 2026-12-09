@@ -1,6 +1,7 @@
 --- Highlight groups and small helpers shared by conduit's floats and inline
 --- decorations: window borders, title badges and key hints.
 local config = require("conduit.config")
+local model = require("conduit.model")
 
 local M = {}
 
@@ -142,13 +143,9 @@ end
 ---@param win integer
 ---@return integer
 function M.prompt_width(win)
-    local limits = config.options.ui.inline.width
     local avail = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) - 4 or vim.o.columns
-    local width = math.max(limits.min, math.min(limits.max, avail))
-    return math.max(1, math.min(width, vim.o.columns - 4))
+    return model.prompt_width(config.options.ui.inline.width, avail, vim.o.columns)
 end
-
----@alias conduit.Chunks [string, string?][]
 
 ---Title chunk for the agent, with an icon when `ui.icons` is on.
 ---@param name string
@@ -158,19 +155,6 @@ function M.agent_chunk(name)
 end
 
 ---Footer chunks for key hints, e.g. `{ { "<CR>", "send" }, { "q", "close" } }`.
----@param hints [string, string][] `{ key, description }` pairs
----@return conduit.Chunks
-function M.key_hint_chunks(hints)
-    local chunks = { { " " } } ---@type conduit.Chunks
-    for i, hint in ipairs(hints) do
-        if i > 1 then
-            table.insert(chunks, { "  " })
-        end
-        table.insert(chunks, { hint[1], "ConduitHintKey" })
-        table.insert(chunks, { " " .. hint[2], "ConduitHintDesc" })
-    end
-    table.insert(chunks, { " " })
-    return chunks
-end
+M.key_hint_chunks = model.key_hint_chunks
 
 return M

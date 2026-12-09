@@ -9,6 +9,7 @@
 local config = require("conduit.config")
 local fs = require("conduit.fs")
 local log = require("conduit.log")
+local record = require("conduit.record")
 local status = require("conduit.ui.status")
 
 local M = {}
@@ -72,19 +73,17 @@ end
 ---The history file for the current project (one per working directory).
 ---@return string
 function M.file_path()
-    local cwd = vim.fn.getcwd()
-    -- One file per working directory, its path made safe as a file name.
-    return ("%s/%s.jsonl"):format(M.dir, (cwd:gsub("[^%w%-_.]", "%%")))
+    return ("%s/%s"):format(M.dir, record.project_file_name(vim.fn.getcwd()))
 end
 
----@param record table
-local function append_record(record)
+---@param entry table
+local function append_record(entry)
     if not is_enabled() then
         return
     end
     local path = M.file_path()
     vim.fn.mkdir(vim.fs.dirname(path), "p")
-    local ok, err = pcall(vim.fn.writefile, { vim.json.encode(record) }, path, "a")
+    local ok, err = pcall(vim.fn.writefile, { vim.json.encode(entry) }, path, "a")
     if not ok then
         log.warn("could not write the history: " .. tostring(err))
     end
@@ -103,33 +102,8 @@ function M.load()
     if vim.fn.filereadable(path) == 0 then
         return {}
     end
-    local by_id, order = {}, {} ---@type table<string, conduit.HistoryEntry>, string[]
     local lines = vim.fn.readfile(path)
-    for _, line in ipairs(lines) do
-        local ok, record = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-        if ok and type(record) == "table" and type(record.id) == "string" then
-            local entry = by_id[record.id]
-            -- A later line with a known id is a patch: its fields override the entry's.
-            if entry then
-                for k, v in pairs(record) do
-                    entry[k] = v
-                end
-            elseif record.kind then
-                by_id[record.id] = record
-                table.insert(order, record.id)
-            end
-        end
-    end
-    local out = {}
-    for _, id in ipairs(order) do
-        local entry = by_id[id]
-        if not entry.removed then
-            table.insert(out, entry)
-        end
-    end
-    table.sort(out, function(a, b)
-        return a.time > b.time or (a.time == b.time and a.id > b.id)
-    end)
+    local out = record.merge_records(lines)
     local max = config.options.history.max_entries
     if #lines > 2 * max then
         M._compact(out, max)
@@ -175,30 +149,7 @@ end
 ---@param job conduit.InlineJob
 ---@return { tools?: conduit.HistoryTool[], commands?: conduit.HistoryCommand[] }
 local function job_activity(job)
-    local tools = {} ---@type conduit.HistoryTool[]
-    for _, id in ipairs(job.tool_order) do
-        local t = job.tools[id] or {}
-        local title = type(t.title) == "string" and (t.title:match("^%s*([^\n]*)") or "") or ""
-        table.insert(tools, {
-            id = id,
-            kind = t.kind,
-            title = title ~= "" and title or (t.kind or "tool"),
-            status = t.status,
-            decision = t.decision,
-            reason = t.reason,
-        })
-    end
-    local commands = {} ---@type conduit.HistoryCommand[]
-    for _, term in ipairs(job.terminals) do
-        table.insert(commands, {
-            command = term.command or "",
-            decision = term.decision,
-            isolated = term.isolated,
-            refused = term.refused,
-            exit = term.exit and (term:exit_description() or "ok") or nil,
-        })
-    end
-    return { tools = #tools > 0 and tools or nil, commands = #commands > 0 and commands or nil }
+    return record.activity(job.tool_order, job.tools, job.terminals)
 end
 
 ---Remember an answer, or update it after a follow-up.
@@ -232,7 +183,7 @@ function M.record_edit(job, first, old, new, pending)
     local entry = common_entry_fields(job)
     local act = job_activity(job)
     entry.kind, entry.old, entry.new = "edit", old, new
-    entry.line1, entry.line2 = first + 1, first + math.max(1, #new)
+    entry.line1, entry.line2 = record.edit_range(first, new)
     entry.outcome = pending and "pending" or "applied"
     entry.tools, entry.commands = act.tools, act.commands
     job.history_id = entry.id
@@ -257,14 +208,14 @@ function M.record_change(change)
     if before and #before > MAX_SNAPSHOT then
         before = nil
     end
-    local line = tonumber(change.diff:match("@@ %-%d+,?%d* %+(%d+)")) or 1
+    local line = record.change_line(change.diff)
     append_record({
         id = id,
         time = os.time(),
         kind = "change",
         file = change.file,
-        line1 = math.max(1, line),
-        line2 = math.max(1, line),
+        line1 = line,
+        line2 = line,
         prompt = change.prompt or "",
         agent = change.agent,
         diff = change.diff,
@@ -299,7 +250,7 @@ function M.record_outcome(job, outcome, edit)
     local patch = { id = job.history_id, outcome = outcome } ---@type table
     if edit then
         patch.old, patch.new = edit.old, edit.new
-        patch.line1, patch.line2 = edit.first + 1, edit.first + math.max(1, #edit.new)
+        patch.line1, patch.line2 = record.edit_range(edit.first, edit.new)
     end
     append_record(patch)
 end
