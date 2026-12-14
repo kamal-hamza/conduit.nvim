@@ -17,4 +17,5 @@ return {
     sidebar_width = layout.sidebar_width,
     prompt_width = layout.prompt_width,
     modal_placement = layout.modal_placement,
+    blend = require("conduit.model.color").blend,
 }

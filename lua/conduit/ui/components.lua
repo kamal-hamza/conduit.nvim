@@ -73,7 +73,7 @@ define({
         if #parts == 0 then
             return {}
         end
-        return { { (" %s "):format(table.concat(parts, " · ")), "ConduitBorder" } }
+        return { { table.concat(parts, " · "), "ConduitPromptInfo" } }
     end,
 })
 

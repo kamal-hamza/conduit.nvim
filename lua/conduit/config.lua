@@ -23,7 +23,7 @@ M.version = "0.2.0"
 ---@field icons boolean|"nerd"
 ---@field spinner string[]
 ---@field inline { width: { min: integer, max: integer } }
----@field modal { width: { min: integer, max: integer }, backdrop: integer|false }
+---@field modal { width: { min: integer, max: integer }, height: { min: integer, max: integer }, backdrop: integer|false }
 ---@field sidebar { width: number, position: "right"|"left" }
 ---@field border? string|string[]
 ---@field components table<string, fun(props: table, builtin: fun(props: table): table): table>
@@ -88,7 +88,10 @@ M.defaults = {
         -- The `:Conduit` prompt about the whole project: centred in the current window,
         -- over a darkened editor.
         modal = {
-            width = { min = 50, max = 100 },
+            -- Like a textarea: taller than the inline prompt, and narrower than the window.
+            width = { min = 40, max = 80 },
+            -- Lines of text; it grows from `min` to `max` as you type.
+            height = { min = 6, max = 20 },
             -- How much of the editor shows through the backdrop: 0 (black) to 100 (no
             -- darkening), or false for no backdrop.
             backdrop = 60,

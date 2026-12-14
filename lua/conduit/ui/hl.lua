@@ -23,6 +23,9 @@ local GROUPS = {
     ConduitTitleText = { link = "Title" },
     ConduitInlineAdded = { link = "DiffAdd" },
     ConduitBackdrop = { bg = "#000000", ctermbg = 0 },
+    -- The prompt's header row (model, effort, mode), inside its border.
+    ConduitPromptHeader = { link = "ConduitNormal" },
+    ConduitPromptInfo = { link = "ConduitMuted" },
     ConduitPickerCursor = { link = "CursorLine" },
     ConduitPickerCurrent = { link = "Special" },
     ConduitPickerIndex = { link = "Comment" },
@@ -107,6 +110,32 @@ end
 
 ---`winhighlight` for conduit floats, so they can be themed separately.
 M.WINHIGHLIGHT = "NormalFloat:ConduitNormal,FloatBorder:ConduitBorder,FloatTitle:ConduitTitle"
+
+---The highlight for a prompt's border and title. A border cell is a whole
+---cell: with the float's own background it shows as a band around the line.
+---Its background is what surrounds the prompt instead (the editor's, dimmed
+---by the backdrop for modals), so the line itself is the prompt's edge.
+---Without a known background (transparent terminals) it keeps the float's.
+---@param modal? boolean
+---@return string group
+function M.prompt_border(modal)
+    M.setup()
+    local name = modal and "ConduitModalBorder" or "ConduitInlineBorder"
+    local border = vim.api.nvim_get_hl(0, { name = "ConduitBorder", link = false })
+    local bg = vim.api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+    local backdrop = config.options.ui.modal.backdrop
+    if modal and bg and backdrop ~= false then
+        local shade = vim.api.nvim_get_hl(0, { name = "ConduitBackdrop", link = false }).bg or 0
+        bg = model.blend(shade, bg, math.max(0, math.min(100, tonumber(backdrop) or 60)))
+    end
+    vim.api.nvim_set_hl(0, name, {
+        fg = border.fg,
+        ctermfg = border.ctermfg,
+        bg = bg or border.bg,
+        bold = border.bold,
+    })
+    return name
+end
 
 -- Borders without a top edge can't hold a title (nvim_open_win errors).
 local NO_TITLE = { [""] = true, none = true, shadow = true }

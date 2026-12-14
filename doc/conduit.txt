@@ -40,7 +40,8 @@ See https://agentclientprotocol.com for the protocol.
       icons = true,             -- true, false (ASCII) or "nerd"
       spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
       inline = { width = { min = 40, max = 84 } },
-      modal = { width = { min = 50, max = 100 }, backdrop = 60 },
+      modal = { width = { min = 40, max = 80 }, height = { min = 6, max = 20 },
+                backdrop = 60 },
       sidebar = { width = 0.35, position = "right" },
       border = nil,
       components = {},
@@ -138,8 +139,8 @@ PATH, transport not supported) are skipped with a warning.
 4. INLINE REQUESTS                                            *conduit-inline*
 
 Select lines and run `:'<,'>Conduit` (or a <Plug> mapping). A floating prompt
-opens under the selection with `@` completion. Its title shows the model and
-effort, then the mode.
+opens under the selection with `@` completion. A header row inside it (its
+'winbar') shows the model and effort, then the mode.
 
   Auto    The agent decides: a change rewrites the lines in place as one
           undoable change; a question opens the answer in the sidebar.
@@ -155,12 +156,14 @@ agent's own tools and kept in the history (|conduit-changes|).
                                                             *conduit-project*
 `:Conduit` without a range opens the project prompt: the same prompt, centred
 in the window it was run from (never wider than that window) over a darkened
-editor, with the same completion, title and modes. The request isn't about particular lines: the agent gets the current
-file attached and works on the whole project with its own tools. Its changes
+editor, with the same completion, header and modes. The request isn't about
+particular lines: the agent gets the current file attached and works on the
+whole project with its own tools. Its changes
 land in the files (|conduit-changes|) and its reply streams into the sidebar.
-Ask mode (`?`) tells it not to change files. `ui.modal.width` sizes the
-prompt; `ui.modal.backdrop` is how much of the editor shows through the
-backdrop, from 0 (black) to 100, or false for none.
+Ask mode (`?`) tells it not to change files. `ui.modal.width` (columns) and
+`ui.modal.height` (lines of text; it grows from `min` to `max` as you type)
+size the prompt; `ui.modal.backdrop` is how much of the editor shows through
+the backdrop, from 0 (black) to 100, or false for none.
 
                                                             *conduit-sidebar*
 Answers stream into a read-only split (`ui.sidebar`, filetype `conduit`,
@@ -303,14 +306,16 @@ built-in.
 
   HelpFloat     title, entries, query?         (returns lines)
   Picker        model                          (returns lines)
-  PromptTitle   agent?, mode?, model?, effort?
+  PromptTitle   agent?, mode?, model?, effort?  (the prompt's header row)
   HistoryLine   entry, now, cursor?
 
                                                          *conduit-highlights*
 Highlight groups, all defined with `default` links:
 
   ConduitNormal         NormalFloat     Float background
-  ConduitBorder         FloatBorder     Float border
+  ConduitBorder         FloatBorder     Float border (prompts take its
+                                        colour on the background around them,
+                                        so the line is their edge)
   ConduitTitle          FloatTitle      Float titles
   ConduitAgent          Title           Agent name
   ConduitContext        Comment         File and lines in history lists
@@ -323,6 +328,8 @@ Highlight groups, all defined with `default` links:
   ConduitInlineStatus   Comment         Agent name above them
   ConduitInlineAdded    DiffAdd         Lines an inline edit just wrote
   ConduitBackdrop       bg #000000      Backdrop behind the project prompt
+  ConduitPromptHeader   ConduitNormal   The prompt's header row
+  ConduitPromptInfo     ConduitMuted    Model, effort and mode in it
   ConduitMuted          Comment         Quiet text
   ConduitTitleText      Title           Titles
   ConduitPickerCursor   CursorLine      Picker row under the cursor

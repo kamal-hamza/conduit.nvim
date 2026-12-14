@@ -77,7 +77,8 @@ lua/conduit/
   prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
   record/               [pure] History entries: merging, building, labels, markdown, scopes,
                         quickfix items
-  model/                [pure] Headless models (picker, help, history list), spans, window sizes
+  model/                [pure] Headless models (picker, help, history list), spans, window
+                        sizes, colour blending
   rpc.lua               JSON-RPC transport over vim.system stdio
   agent/                ACP client, one conduit.Agent class split by topic:
     class.lua           The class table and types the other files add methods to

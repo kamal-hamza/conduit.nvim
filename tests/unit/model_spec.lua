@@ -11,6 +11,11 @@ test("model: spans as text, statusline and chunks", function()
     assert(hints[2][1] == "q" and hints[3][1] == " close")
 end)
 
+test("model: blending colours the way floats blend", function()
+    assert(model.blend(0x000000, 0x14161b, 60) == 0x0c0d10)
+    assert(model.blend(0xffffff, 0x000000, 0) == 0xffffff and model.blend(0xffffff, 0x000000, 100) == 0)
+end)
+
 test("model: window sizes", function()
     assert(
         model.sidebar_width(0.5, 100) == 50

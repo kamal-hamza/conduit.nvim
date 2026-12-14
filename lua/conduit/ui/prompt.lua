@@ -4,6 +4,7 @@ local acp = require("conduit.acp")
 local backdrop = require("conduit.ui.backdrop")
 local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
+local config = require("conduit.config")
 local hl = require("conduit.ui.hl")
 local input = require("conduit.input")
 local status = require("conduit.ui.status")
@@ -15,8 +16,8 @@ local M = {}
 
 local modes = { "auto", "edit", "ask" }
 
--- One line of text plus the border: the least room the float needs.
-local MIN_ROOM = 3
+-- One line of text, the header and the border: the least room the float needs.
+local MIN_ROOM = 4
 local MAX_HEIGHT = 8
 
 ---@class conduit.PromptAnchor
@@ -101,6 +102,16 @@ function M.open(opts)
     completion.attach_completion(buf, { commands = opts.commands })
 
     local mode = opts.mode
+    -- The border and title blend into what's around the prompt (see `hl.prompt_border`).
+    local border_hl = hl.prompt_border(opts.modal)
+    ---@return integer min, integer max Lines of text the prompt shows
+    local function height_limits()
+        if opts.modal then
+            local limits = config.options.ui.modal.height
+            return math.max(1, limits.min), math.max(limits.min, limits.max)
+        end
+        return 1, MAX_HEIGHT
+    end
 
     ---The mode the request will be sent in, after any `?`/`!` prefix.
     ---@return conduit.InlineMode?
@@ -113,8 +124,10 @@ function M.open(opts)
         return select(2, M.parse_prefix(first, mode))
     end
 
-    ---@return conduit.Chunks? chunks Nil when there's nothing to show (follow-ups)
-    local function title_chunks()
+    ---The header inside the prompt: model, effort and mode, as a winbar. It's
+    ---its own row inside the border, so neither cuts the border nor covers text.
+    ---@return string? winbar Nil when there's nothing to show (follow-ups)
+    local function header()
         local list = opts.options and opts.options() or {}
         local function current_choice(key)
             local option = acp.options.find_option(list, key)
@@ -126,8 +139,10 @@ function M.open(opts)
             model = current_choice("model"),
             effort = current_choice("thought_level"),
         })
-        local chunks = surface.chunks(spans)
-        return #chunks > 0 and chunks or nil
+        if #surface.chunks(spans) == 0 then
+            return nil
+        end
+        return surface.statusline(spans)
     end
 
     local anchor_win = opts.anchor and opts.anchor.win or vim.api.nvim_get_current_win()
@@ -143,28 +158,37 @@ function M.open(opts)
         local place = hl.modal_placement(height)
         return { relative = "editor", row = place.row, col = place.col, width = place.width }
     end
-    local placement = opts.modal and modal_config(1)
+    local placement = opts.modal and modal_config((height_limits()))
         or vim.tbl_extend("force", M.float_placement(opts.anchor), { width = hl.prompt_width(anchor_win) })
+    local bar = header()
     local win_opts = vim.tbl_extend("force", placement, {
-        height = 1,
+        height = height_limits() + (bar and 1 or 0),
         style = "minimal",
         border = hl.border(),
     })
     local shade = opts.modal and backdrop.open() or nil
-    local title = title_chunks()
-    if title then
-        win_opts.title, win_opts.title_pos = title, "left"
-    end
     local win = vim.api.nvim_open_win(buf, true, win_opts)
     vim.wo[win].wrap = true
-    vim.wo[win].winhighlight = hl.WINHIGHLIGHT
+    vim.wo[win].winhighlight = table.concat({
+        "NormalFloat:ConduitNormal",
+        "FloatBorder:" .. border_hl,
+        "WinBar:ConduitPromptHeader",
+        "WinBarNC:ConduitPromptHeader",
+    }, ",")
+    vim.wo[win].winbar = bar or ""
 
     local shown_mode = effective_mode()
+    local refresh ---@type fun()
     local function update_title()
         shown_mode = effective_mode()
-        local chunks = title_chunks()
-        if chunks and vim.api.nvim_win_is_valid(win) then
-            vim.api.nvim_win_set_config(win, { title = chunks, title_pos = "left" })
+        local new = header()
+        if new and vim.api.nvim_win_is_valid(win) and new ~= vim.wo[win].winbar then
+            local had = vim.wo[win].winbar ~= ""
+            vim.wo[win].winbar = new
+            if not had then
+                -- The header takes a row: make room for it.
+                refresh()
+            end
         end
     end
     -- The model and effort arrive once the agent has opened a session.
@@ -181,16 +205,17 @@ function M.open(opts)
             end
         end,
     })
-    local function refresh()
+    function refresh()
         if not vim.api.nvim_win_is_valid(win) then
             return
         end
         if effective_mode() ~= shown_mode then
             update_title()
         end
-        -- Grow with the text.
+        -- Grow with the text, plus the header's row.
         local height = vim.api.nvim_win_text_height(win, {}).all
-        height = math.max(1, math.min(MAX_HEIGHT, height))
+        local min, max = height_limits()
+        height = math.max(min, math.min(max, height)) + (vim.wo[win].winbar ~= "" and 1 or 0)
         if opts.modal then
             -- Stay centred as it grows.
             vim.api.nvim_win_set_config(win, vim.tbl_extend("force", modal_config(height), { height = height }))

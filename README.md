@@ -60,8 +60,8 @@ sees unsaved changes and its edits land in buffers you can undo.
 ## Usage
 
 Select some lines and press your inline key (or run `:'<,'>Conduit`). A small
-prompt opens under the selection with `@` completion. Its title shows the
-model and effort the request will use, then the mode.
+prompt opens under the selection with `@` completion. A muted header row inside
+it shows the model and effort the request will use, then the mode.
 
 - **Auto** (default): the agent decides. Ask for a change and the selection is
   rewritten in place as one undoable change; ask a question and the answer
@@ -79,9 +79,10 @@ its name sit above the lines.
 Run `:Conduit` (no range) for a request that isn't about particular lines,
 like a prompt in Claude Code. The same prompt opens centred in the window you
 ran it from (with splits, that split), over a darkened editor (`ui.modal`),
-with the same `@` and `/` completion, title and modes. The agent gets the current file attached and works on the whole
-project with its own tools: changes land in the files (reloaded in your
-buffers and kept in the history) and its reply streams into the sidebar.
+with the same `@` and `/` completion, header and modes. The agent gets the
+current file attached and works on the whole project with its own tools:
+changes land in the files (reloaded in your buffers and kept in the history)
+and its reply streams into the sidebar.
 **Ask** mode (`?`) tells it not to change any files.
 
 If the request needs changes to other files, the agent makes them with its own
@@ -251,7 +252,7 @@ require("conduit").setup({
     spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
     inline = { width = { min = 40, max = 84 } },  -- the prompt
     -- :Conduit's prompt; backdrop: 0 (black) to 100 (no dimming), or false
-    modal = { width = { min = 50, max = 100 }, backdrop = 60 },
+    modal = { width = { min = 40, max = 80 }, height = { min = 6, max = 20 }, backdrop = 60 },
     sidebar = { width = 0.35, position = "right" }, -- fraction of the editor, or columns
     border = nil,          -- nil follows 'winborder'
     components = {},       -- see :h conduit-components
@@ -348,7 +349,7 @@ Claude Code already loads servers from its own config (`~/.claude.json`,
 
 ### Components
 
-The few drawn pieces (the prompt title, pickers, help, history lines) are
+The few drawn pieces (the prompt header, pickers, help, history lines) are
 components: pure functions from props to highlighted spans. Replace one in
 `ui.components`; each gets its props and the built-in:
 

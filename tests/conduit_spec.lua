@@ -119,6 +119,17 @@ local function chunks_text(win, key)
     end, cfg[key] or {}))
 end
 
+---The prompt's header row (its winbar), as shown.
+---@param win integer
+---@return string
+local function header_text(win)
+    local bar = vim.wo[win].winbar
+    if bar == "" then
+        return ""
+    end
+    return vim.api.nvim_eval_statusline(bar, { winid = win, use_winbar = true }).str
+end
+
 local function fixture()
     local root = vim.fn.tempname()
     vim.fn.mkdir(root .. "/sub", "p")
@@ -662,11 +673,11 @@ test("prompt: <C-t> cycles the mode and prefixes override it", function()
         end,
     })
     vim.cmd.stopinsert()
-    assert(chunks_text(win, "title"):find("auto", 1, true), chunks_text(win, "title"))
+    assert(header_text(win):find("auto", 1, true), header_text(win))
     vim.api.nvim_buf_call(buf, function()
         vim.fn.maparg("<C-t>", "n", false, true).callback()
     end)
-    assert(chunks_text(win, "title"):find("edit", 1, true), chunks_text(win, "title"))
+    assert(header_text(win):find("edit", 1, true), header_text(win))
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "do it" })
     vim.api.nvim_buf_call(buf, function()
         vim.fn.maparg("<CR>", "n", false, true).callback()
@@ -686,20 +697,22 @@ test("prompt: title shows agent, mode and context; prefixes update it live", fun
         on_submit = function() end,
     })
     vim.cmd.stopinsert()
-    local title = chunks_text(win, "title")
-    -- One plain line.
-    assert(title == " auto ", title)
+    local title = header_text(win)
+    -- One plain line, inside the border: the border itself has no title.
+    assert(title == "auto", title)
+    assert(chunks_text(win, "title") == "", chunks_text(win, "title"))
+    assert(vim.api.nvim_win_get_height(win) == 2, "a row for the header, one for the text")
     -- Minimal: no footer, and nothing drawn in the empty input.
     assert(chunks_text(win, "footer") == "", chunks_text(win, "footer"))
     assert(#vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, {}) == 0, "no placeholder")
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "? why" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    assert(chunks_text(win, "title"):find("ask", 1, true), chunks_text(win, "title"))
+    assert(header_text(win):find("ask", 1, true), header_text(win))
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "!fix" })
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = buf })
-    assert(chunks_text(win, "title"):find("edit", 1, true), chunks_text(win, "title"))
+    assert(header_text(win):find("edit", 1, true), header_text(win))
 
     vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
@@ -1075,12 +1088,12 @@ test("inline: preload starts the agent; an open prompt's title fills in", functi
     conduit.inline(1, 1)
     local win = vim.api.nvim_get_current_win()
     vim.cmd.stopinsert()
-    assert(chunks_text(win, "title") == " auto ", chunks_text(win, "title"))
+    assert(header_text(win) == "auto", header_text(win))
 
     require("conduit.inline").preload()
     wait_for(function()
-        return chunks_text(win, "title") == " M1 · auto "
-    end, "the title to show the model: " .. chunks_text(win, "title"))
+        return header_text(win) == "M1 · auto"
+    end, "the title to show the model: " .. header_text(win))
     local agent = assert(agents.get("preload"))
     -- Commands arrive just after session/new responds, like real agents send them.
     wait_for(function()
@@ -1145,7 +1158,7 @@ test("prompt: title shows the request's model and effort", function()
         on_submit = function() end,
     })
     vim.cmd.stopinsert()
-    assert(chunks_text(win, "title") == " FAST/LOW · auto ", chunks_text(win, "title"))
+    assert(header_text(win) == "FAST/LOW · auto", header_text(win))
     vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
 end)
@@ -1455,8 +1468,9 @@ end)
 test("mentions: typing @ opens completion in the prompt", function()
     local buf, win = require("conduit.ui.prompt").open({ on_submit = function() end })
     vim.cmd.stopinsert()
-    -- No mode and no options (a follow-up): no title at all.
-    assert(chunks_text(win, "title") == "", chunks_text(win, "title"))
+    -- No mode and no options (a follow-up): no header at all, and no row for it.
+    assert(header_text(win) == "", header_text(win))
+    assert(vim.api.nvim_win_get_height(win) == 1, "no row kept for a header")
     local items ---@type { col: integer, list: table[] }?
     local orig = vim.fn.complete
     require("conduit.mentions.completion").clear_path_cache()
@@ -1558,8 +1572,14 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     assert(vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "conduit_input")
     -- Centred in the window it was opened from.
     assert(cfg.relative == "win" and cfg.win == code_win, vim.inspect(cfg))
-    local place = require("conduit.ui.hl").modal_placement(1, code_win)
+    -- A textarea: six lines to start with, under a header row.
+    local place = require("conduit.ui.hl").modal_placement(7, code_win)
+    assert(cfg.height == 7, vim.inspect(cfg))
     assert(cfg.row == place.row and cfg.col == place.col and cfg.width == place.width, vim.inspect(cfg))
+    -- The border and title take the dimmed editor's background, so the line is the edge.
+    assert(vim.wo[win].winhighlight:find("FloatBorder:ConduitModalBorder", 1, true), vim.wo[win].winhighlight)
+    -- The model and mode sit in a header row inside the box; nothing breaks the border.
+    assert(cfg.title == nil and header_text(win):find("auto$"), header_text(win))
     local shade = vim.tbl_filter(function(w)
         return w ~= win
     end, floats())[1]
@@ -1567,11 +1587,12 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     local scfg = vim.api.nvim_win_get_config(shade)
     assert(scfg.width == vim.o.columns and not scfg.focusable and scfg.zindex < (cfg.zindex or 50), vim.inspect(scfg))
     assert(vim.wo[shade].winblend == 60 and vim.wo[shade].winhighlight:find("ConduitBackdrop", 1, true))
-    -- The modal grows with the text and stays centred.
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "two", "three" })
+    -- The modal grows with the text past its first six lines, and stays centred.
+    local eight = { "1", "2", "3", "4", "5", "6", "7", "8" }
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, eight)
     vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
     cfg = vim.api.nvim_win_get_config(win)
-    assert(cfg.height == 3 and cfg.row == require("conduit.ui.hl").modal_placement(3, code_win).row, vim.inspect(cfg))
+    assert(cfg.height == 9 and cfg.row == require("conduit.ui.hl").modal_placement(9, code_win).row, vim.inspect(cfg))
     -- Closing it lifts the backdrop.
     vim.cmd.stopinsert()
     press_here("q")
@@ -1584,7 +1605,7 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     assert(right ~= code_win)
     vim.cmd("Conduit")
     cfg = vim.api.nvim_win_get_config(0)
-    place = require("conduit.ui.hl").modal_placement(1, right)
+    place = require("conduit.ui.hl").modal_placement(7, right)
     assert(cfg.relative == "win" and cfg.win == right and cfg.col == place.col, vim.inspect(cfg))
     -- Never wider than the split, even below `ui.modal.width.min`.
     assert(cfg.width <= vim.api.nvim_win_get_width(right) - 2, vim.inspect(cfg))
@@ -1592,7 +1613,7 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     vim.api.nvim_win_set_width(right, 30)
     vim.api.nvim_exec_autocmds("WinResized", {})
     cfg = vim.api.nvim_win_get_config(0)
-    place = require("conduit.ui.hl").modal_placement(1, right)
+    place = require("conduit.ui.hl").modal_placement(7, right)
     assert(cfg.width == 26 and cfg.width == place.width and cfg.col == place.col, vim.inspect(cfg))
     vim.cmd.stopinsert()
     press_here("q")
@@ -1616,6 +1637,25 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     ui.modal.backdrop = 60
     vim.api.nvim_set_current_buf(buf)
     vim.cmd("bwipeout!")
+end)
+
+test("prompt: borders take the background around the prompt", function()
+    local hl = require("conduit.ui.hl")
+    local saved = vim.api.nvim_get_hl(0, { name = "Normal" })
+    vim.api.nvim_set_hl(0, "Normal", { fg = 0xffffff, bg = 0x646464 })
+    vim.api.nvim_set_hl(0, "ConduitBorder", { fg = 0xabcdef, bg = 0x010101 })
+    -- Inline: the editor's background, the border's colour.
+    local inline = vim.api.nvim_get_hl(0, { name = hl.prompt_border(false) })
+    assert(inline.bg == 0x646464 and inline.fg == 0xabcdef, vim.inspect(inline))
+    -- Modal: the editor's background as the backdrop dims it (black at 60%).
+    local modal = vim.api.nvim_get_hl(0, { name = hl.prompt_border(true) })
+    assert(modal.bg == 0x3c3c3c, ("%06x"):format(modal.bg or 0))
+    local ui = require("conduit.config").options.ui
+    ui.modal.backdrop = false
+    assert(vim.api.nvim_get_hl(0, { name = hl.prompt_border(true) }).bg == 0x646464)
+    ui.modal.backdrop = 60
+    vim.api.nvim_set_hl(0, "Normal", saved)
+    vim.api.nvim_set_hl(0, "ConduitBorder", { link = "FloatBorder", default = true })
 end)
 
 test("prompt: project requests attach the file and answer in the sidebar", function()
