@@ -199,7 +199,9 @@ What the agent may do, in three layers (`sandbox`):
 Paths ~
 `fs/*` requests, edits and shell redirections must stay inside the roots: the
 working directory plus `sandbox.roots`. Outside them they are refused
-(`outside = "deny"`) or asked about (`"ask"`).
+(`outside = "deny"`) or asked about (`"ask"`). Inside them the agent edits,
+creates and deletes files without waiting for approval; every change is
+recorded in the history, where it can be reverted.
 
 Commands ~
 A command line is split at `&&`, `||`, `;`, `|`, `&` and newlines, wrappers

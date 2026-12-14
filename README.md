@@ -146,6 +146,8 @@ conduit decides what the agent may do in three layers (`sandbox`):
 1. **Paths.** `fs/*` requests, edits and shell redirections must stay inside
    the roots: the working directory plus `sandbox.roots`. Outside them they're
    refused (`outside = "deny"`, the default) or asked about (`"ask"`).
+   Inside them the agent edits, creates and deletes files without waiting for
+   approval; every change is recorded in the history so you can revert it.
 2. **Commands.** Before a command runs, its line is split at `&&`, `||`, `;`,
    `|` and newlines, wrappers like `env`, `nohup` and `timeout` are looked
    through, and each part is matched against `sandbox.commands`: refused if any

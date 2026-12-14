@@ -6,6 +6,10 @@ local shell = require("conduit.shell")
 
 local M = {}
 
+-- Tool kinds that change files. Inside the roots (or with the sandbox off) the
+-- agent makes them without waiting for the user; the history can revert them.
+local FILE_CHANGES = { edit = true, delete = true, move = true }
+
 ---Absolute paths a tool call touches: its locations, diffs and input paths.
 ---@param call table ACP ToolCall
 ---@param ctx conduit.PolicyCtx
@@ -23,10 +27,10 @@ end
 ---@param ctx conduit.PolicyCtx
 ---@return conduit.Decision decision, string? reason
 function M.check_tool(call, ctx)
-    if not paths.is_enabled(ctx.sandbox) then
-        return "ask"
-    end
     local kind = call.kind
+    if not paths.is_enabled(ctx.sandbox) then
+        return FILE_CHANGES[kind] and "allow" or "ask"
+    end
     local touched = M.tool_paths(call, ctx)
     -- Fetches and searches may name no path at all; anything else must stay inside the roots.
     if kind ~= "fetch" and kind ~= "search" or #touched > 0 then
@@ -38,6 +42,9 @@ function M.check_tool(call, ctx)
     local command = shell.command_lines(call.rawInput)
     if command then
         return commands.check_command(command, ctx)
+    end
+    if FILE_CHANGES[kind] then
+        return "allow", "file edits inside the roots are allowed"
     end
     -- Everything else is up to the user, as the agent asked.
     return "ask"

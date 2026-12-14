@@ -1288,21 +1288,32 @@ test("agent: streams agent message chunks to the session handler", function()
     assert(s.session_id ~= nil)
 end)
 
-test("agent: permissions and fs read/write go through the handler", function()
+test("agent: edits inside the roots are allowed without asking", function()
     local path = vim.fn.tempname()
     vim.fn.writefile({ "hello", "world" }, path)
     local s = session()
     local prompts = with_select(function(items)
-        return items[1]
+        return items[2]
     end, function()
         send(s, "edit " .. path)
     end)
-    -- Kind and location come from the earlier tool call: the request only adds the diff.
-    local rel = vim.fn.fnamemodify(path, ":~:.")
-    assert(prompts[1] == ("mock wants to Edit %s\nkind: edit\n  %s:1"):format(path, rel), tostring(prompts[1]))
+    assert(#prompts == 0, "edits don't ask: " .. vim.inspect(prompts))
     assert(s.text:find("first line was: hello", 1, true), s.text)
     assert(vim.deep_equal(vim.fn.readfile(path), { "HELLO", "WORLD" }))
-    assert(s.decisions.t1 == "asked: allow", vim.inspect(s.decisions))
+    assert(s.decisions.t1 == "allow", vim.inspect(s.decisions))
+
+    -- With the sandbox off, edits still don't wait for the user.
+    local config = require("conduit.config").options
+    config.sandbox.enabled = false
+    vim.fn.writefile({ "hello", "world" }, path)
+    prompts = with_select(function(items)
+        return items[2]
+    end, function()
+        send(s, "edit " .. path)
+    end)
+    config.sandbox.enabled = true
+    assert(#prompts == 0, "edits don't ask without the sandbox: " .. vim.inspect(prompts))
+    assert(vim.deep_equal(vim.fn.readfile(path), { "HELLO", "WORLD" }))
     changes.reset()
 end)
 
