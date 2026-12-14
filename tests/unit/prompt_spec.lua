@@ -17,6 +17,21 @@ test("prompt: replacements, progress and answer endings", function()
     assert(prompt.with_follow_up("A", "why?") == "A\n\n---\n\n**You:** why?\n\n")
 end)
 
+test("prompt: building project requests", function()
+    local where = { path = "a.lua", ft = "lua", code = "x = 1" }
+    local text, extra, mode = prompt.build_project({ instruction = "add tests" }, "auto", where)
+    assert(mode == "auto" and text:find("make them in the files with your tools", 1, true), text)
+    assert(text:find("Request: add tests$") and text:find("(`a.lua`)", 1, true), text)
+    local block = assert(extra and extra[1])
+    assert(block.type == "text" and block.text:find("````lua\nx = 1\n````", 1, true), block.text)
+    text = prompt.build_project({ instruction = "why?" }, "ask", nil)
+    assert(text:find("Don't change any files.", 1, true) and not text:find("looking at", 1, true), text)
+    text, extra = prompt.build_project({ instruction = "/review" }, "auto", where)
+    assert(text == "/review" and #assert(extra) == 1)
+    text = prompt.build_project({ instruction = "and?", continues = { text = "before" } }, "auto", where)
+    assert(text:find("<conversation>\nbefore\n</conversation>", 1, true), text)
+end)
+
 test("prompt: building requests", function()
     local where = { line1 = 1, line2 = 2, path = "a.lua", ft = "lua", code = "x" }
     local text, extra, mode = prompt.build({ instruction = "fix it" }, "edit", where)

@@ -4,7 +4,8 @@ A minimal way to use AI coding agents in Neovim, over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
 conduit keeps Neovim a text editor. There is no chat panel and no agent
-dashboard: you select some lines and say what you want.
+dashboard: you select some lines and say what you want, or run `:Conduit` to
+ask about the whole project.
 
 - **Changes land in the file.** If you asked for a change, the agent's rewrite
   replaces the selection while you keep working.
@@ -42,6 +43,7 @@ sees unsaved changes and its edits land in buffers you can undo.
   cmd = "Conduit",
   opts = {},
   keys = {
+    { "<leader>ap", "<Plug>(conduit-prompt)", desc = "Prompt about the project" },
     { "<leader>ai", "<Plug>(conduit-inline)", mode = { "n", "x" }, desc = "Ask or edit inline" },
     { "<leader>ae", "<Plug>(conduit-edit)", mode = { "n", "x" }, desc = "Edit inline" },
     { "<leader>a?", "<Plug>(conduit-ask)", mode = { "n", "x" }, desc = "Ask about the lines" },
@@ -52,8 +54,8 @@ sees unsaved changes and its edits land in buffers you can undo.
 }
 ```
 
-`<Plug>` mappings: `(conduit-inline)`, `-ask`, `-edit` (normal or visual mode),
-`-answer`, `-sidebar`, `-history`, `-cancel`, `-model`, `-options`.
+`<Plug>` mappings: `(conduit-prompt)`, `(conduit-inline)`, `-ask`, `-edit`
+(normal or visual mode), `-answer`, `-sidebar`, `-history`, `-cancel`, `-model`, `-options`.
 
 ## Usage
 
@@ -72,12 +74,24 @@ In the prompt, `<CR>` sends, `<S-CR>` adds a line, and `<C-c>` (insert) or
 `:Conduit option`. While the agent works, a spinner and
 its name sit above the lines.
 
+### The project prompt
+
+Run `:Conduit` (no range) for a request that isn't about particular lines,
+like a prompt in Claude Code. The same prompt opens centred in the window you
+ran it from (with splits, that split), over a darkened editor (`ui.modal`),
+with the same `@` and `/` completion, title and modes. The agent gets the current file attached and works on the whole
+project with its own tools: changes land in the files (reloaded in your
+buffers and kept in the history) and its reply streams into the sidebar.
+**Ask** mode (`?`) tells it not to change any files.
+
 If the request needs changes to other files, the agent makes them with its own
 tools. Open buffers reload to show them (unless they have unsaved changes),
 and every change is kept in the history.
 
 | Command | Description |
 | --- | --- |
+| `:Conduit` | Open the project prompt (a modal; the current file attached) |
+| `:Conduit prompt [request]` | Make a project request |
 | `:'<,'>Conduit` | Open the prompt for the lines |
 | `:'<,'>Conduit inline [request]` | Edit the lines or answer a question about them |
 | `:'<,'>Conduit ask [question]` | Answer a question about the lines, in the sidebar |
@@ -229,12 +243,15 @@ require("conduit").setup({
     codex = { cmd = "npx", args = { "-y", "@agentclientprotocol/codex-acp" } },
     -- Any agent: { cmd = "...", args = { ... }, env = { ... },
     --   options = { model = "...", effort = "high", mode = "default" },
+    --   models = { inline = "...", project = "..." },  -- per kind of request
     --   session_meta = { ... } }  -- extra `_meta` for session/new
   },
   ui = {
     icons = true,          -- true (Unicode), false (ASCII) or "nerd"
     spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
     inline = { width = { min = 40, max = 84 } },  -- the prompt
+    -- :Conduit's prompt; backdrop: 0 (black) to 100 (no dimming), or false
+    modal = { width = { min = 50, max = 100 }, backdrop = 60 },
     sidebar = { width = 0.35, position = "right" }, -- fraction of the editor, or columns
     border = nil,          -- nil follows 'winborder'
     components = {},       -- see :h conduit-components
@@ -277,6 +294,26 @@ require("conduit").setup({
 `commands.allow` and `commands.deny` are Lua patterns; setting either replaces
 the default list rather than merging with it. `:Conduit model`, `effort`, `mode`
 and `option` change `inline.options` for the rest of the session.
+
+Each agent can use a different model for requests on lines (`inline`) and for
+the `:Conduit` project prompt (`project`). The model names are the agent's own
+(`:Conduit model` lists them):
+
+```lua
+agents = {
+  claude = {
+    cmd = "npx", args = { "-y", "@agentclientprotocol/claude-agent-acp" },
+    models = { inline = "haiku", project = "opus" },
+  },
+  codex = {
+    cmd = "npx", args = { "-y", "@agentclientprotocol/codex-acp" },
+    models = { inline = "<fast model>", project = "<strong model>" },
+  },
+},
+```
+
+`models` wins over the agent's `options.model`; a model picked with
+`:Conduit model` (`inline.options`) wins over both, for every request.
 
 ### MCP servers
 

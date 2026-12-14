@@ -12,8 +12,9 @@ Codex, Gemini CLI, ...) as a subprocess and talks newline-delimited JSON-RPC 2.0
 to it over stdio.
 
 The product is deliberately small and stays a text editor, not an agent IDE.
-**The only way to use the agent is inline**, on a selection: edits are applied
-to the file, explanations stream into a
+**The agent is used inline**, on a selection (edits are applied to the file),
+or through the `:Conduit` project prompt (the agent changes files with its own
+tools, the current file attached). Explanations stream into a
 read-only sidebar that never takes focus. There is no chat panel, no threads,
 no tool-call transcript. Everything is kept in a per-project history (answers,
 edits, agent file changes, commands), and a sandbox decides which files the
@@ -58,7 +59,7 @@ editor, put it in one of these, with a unit test, and keep the caller thin.
 plugin/conduit.lua      :Conduit command, filetype → markdown parser registration,
                         last-buffer tracking. Keep it cheap: no requires at load.
 lua/conduit/
-  init.lua              Public API only (setup, inline, ask, edit, answer, sidebar, history,
+  init.lua              Public API only (setup, prompt, inline, ask, edit, answer, sidebar, history,
                         option, sandbox_info, cancel, stop): each
                         function is a one-line hand-off to the module that owns the work,
                         required on first use so setup() loads only config
@@ -103,7 +104,8 @@ lua/conduit/
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
   blink.lua             blink.cmp source for @ mentions and / commands
   inline/
-    init.lua            Inline requests (the only entry point): start, follow-ups, options
+    init.lua            Inline and project requests (the only entry points): start,
+                        follow-ups, options
     job.lua             A request in flight: auto/edit/ask routing, edits applied in
                         place, answers to the sidebar
   history/
@@ -120,7 +122,9 @@ lua/conduit/
   ui/picker_float.lua   Keyboard picker view (j/k, 1-9, /) over `model.picker`
   ui/help_float.lua     g? key list view
   ui/history_float.lua  :Conduit history list view
-  ui/prompt.lua         Inline prompt float: title, modes (<C-t>, ?/!), @ and / completion
+  ui/prompt.lua         Prompt float: title, modes (<C-t>, ?/!), @ and / completion; next to
+                        the lines, or centred in the window as a modal (`:Conduit`)
+  ui/backdrop.lua       Darkened layer over the editor, under the modal prompt
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
   ui/permission.lua     Permission requests via vim.ui.select (with the sandbox's reason)

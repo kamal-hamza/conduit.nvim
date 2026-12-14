@@ -30,6 +30,16 @@ function M.inline(line1, line2, instruction, mode)
     return require("conduit.inline").request(line1, line2, instruction, mode)
 end
 
+---A request about the whole project, the current file attached: the agent
+---reads and changes files with its own tools, and its reply streams into the
+---sidebar. Opens a modal prompt when `instruction` is omitted.
+---@param instruction? string
+---@param mode? conduit.InlineMode "auto" (default), "edit" or "ask" (don't change files)
+---@return conduit.InlineJob? job When `instruction` is given
+function M.prompt(instruction, mode)
+    return require("conduit.inline").project_request(instruction, mode)
+end
+
 ---Inline question about lines `line1`..`line2`, answered in the sidebar.
 ---@param line1 integer
 ---@param line2 integer

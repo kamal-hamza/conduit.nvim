@@ -691,9 +691,12 @@ handlers["session/prompt"] = function(params)
         say(sid, "from mock\nyou said: " .. text)
         for i = 2, #params.prompt do
             local b = params.prompt[i]
-            local uri = b.uri or b.resource.uri
-            local name = uri:match("[^/]+/?$")
-            if b.type == "image" then
+            local uri = b.uri or (b.resource and b.resource.uri)
+            local name = uri and uri:match("[^/]+/?$")
+            if b.type == "text" then
+                -- Context blocks (e.g. the current file of a project request): their first line.
+                say(sid, "\ntext " .. b.text:match("^[^\n]*"))
+            elseif b.type == "image" then
                 say(sid, ("\nimage %s %s %d"):format(name, b.mimeType, #vim.base64.decode(b.data)))
             else
                 say(sid, ("\n%s %s %d"):format(b.type, name, b.resource and #b.resource.text or 0))

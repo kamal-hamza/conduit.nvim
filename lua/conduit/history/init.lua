@@ -42,6 +42,7 @@ local MAX_SNAPSHOT = 256 * 1024
 ---@field time integer Unix time
 ---@field kind "answer"|"edit"|"change"
 ---@field file string Absolute path ("" for unnamed buffers)
+---@field project? boolean A request about the whole project (`:Conduit`), not the lines
 ---@field line1 integer 1-based, inclusive
 ---@field line2 integer
 ---@field prompt string What the user asked
@@ -139,6 +140,7 @@ local function common_entry_fields(job)
         line1 = (first or job.line1 - 1) + 1,
         line2 = (last or first or job.line2 - 1) + 1,
         prompt = request and request.text or "",
+        project = job.project or nil,
         agent = job.agent.name,
         model = session and session.model,
         effort = session and session.effort,

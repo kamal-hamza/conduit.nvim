@@ -18,6 +18,9 @@ vim.api.nvim_create_autocmd("BufEnter", {
 
 -- <Plug> mappings for every action, so any key can be bound to them.
 local plugs = {
+    ["conduit-prompt"] = function()
+        require("conduit").prompt()
+    end,
     ["conduit-answer"] = function()
         require("conduit").answer()
     end,
@@ -55,6 +58,9 @@ for name, mode in pairs({ ["conduit-inline"] = "auto", ["conduit-ask"] = "ask", 
 end
 
 local subcommands = {
+    prompt = function(args)
+        require("conduit").prompt(table.concat(args, " "))
+    end,
     inline = function(args, cmd)
         require("conduit").inline(cmd.line1, cmd.line2, table.concat(args, " "))
     end,
@@ -126,7 +132,11 @@ vim.api.nvim_create_user_command("Conduit", function(cmd)
     local args = vim.deepcopy(cmd.fargs)
     local sub = table.remove(args, 1)
     if not sub then
-        -- Bare :Conduit (or :'<,'>Conduit) asks about the range.
+        if cmd.range == 0 then
+            -- Bare :Conduit: the modal prompt about the whole project.
+            return require("conduit").prompt()
+        end
+        -- :'<,'>Conduit asks about the range.
         return require("conduit").inline(cmd.line1, cmd.line2)
     end
     local fn = subcommands[sub]

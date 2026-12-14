@@ -23,6 +23,7 @@ local ns = vim.api.nvim_create_namespace("conduit.inline")
 ---@field line1 integer 1-based first line when the request was made
 ---@field line2 integer
 ---@field mode conduit.InlineMode
+---@field project? boolean About the whole project (`:Conduit`): no range decorations, always an answer
 ---@field kind? "edit"|"answer" What the reply turned out to be; nil until known
 ---@field session_id? string
 ---@field text string The current turn's reply
@@ -65,6 +66,7 @@ function M.new(opts)
         line1 = line1,
         line2 = line2,
         mode = opts.mode or "auto",
+        project = opts.project,
         text = "",
         prior = "",
         history = {},
@@ -85,15 +87,17 @@ function M.new(opts)
     self.marks = {
         first = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {}),
         last = vim.api.nvim_buf_set_extmark(buf, ns, line2 - 1, 0, {}),
+    }
+    if not opts.project then
         -- One ranged mark puts the line highlight and the sign on every line.
-        hl = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {
+        self.marks.hl = vim.api.nvim_buf_set_extmark(buf, ns, line1 - 1, 0, {
             end_row = line2 - 1,
             end_col = #(lines[#lines] or ""),
             line_hl_group = "ConduitInlinePending",
             sign_text = "▎",
             sign_hl_group = "ConduitInlineSign",
-        }),
-    }
+        })
+    end
     M.running[self] = true
     self:_set_phase("starting…")
     return self, lines
@@ -126,7 +130,8 @@ function Job:_render_progress()
         sidebar.render_winbar()
     end
     local first = self:_selection_rows()
-    if self.cleaned or not first then
+    if self.cleaned or not first or self.project then
+        -- Project requests show their progress in the sidebar only.
         return
     end
     if not self.phase then
@@ -155,7 +160,8 @@ function Job:_detect_reply_kind()
     if self.kind then
         return
     end
-    local kind = prompts.classify(self.text, self.mode)
+    -- Project requests change files through tools: their text is always an answer.
+    local kind = self.project and "answer" or prompts.classify(self.text, self.mode)
     if kind == "answer" then
         self:_show_answer()
     else
@@ -376,7 +382,9 @@ end
 function Job:apply_last_code_block()
     local code = text.last_code_block(self:_conversation_text())
     local first, last = self:_selection_rows()
-    if self.cleaned then
+    if self.project then
+        return vim.notify("[conduit] project requests have no lines to replace", vim.log.levels.INFO)
+    elseif self.cleaned then
         return vim.notify("[conduit] that request is over", vim.log.levels.WARN)
     elseif not code then
         return vim.notify("[conduit] the answer has no code block to apply", vim.log.levels.WARN)
@@ -410,11 +418,12 @@ function Job:follow_up(question)
     end
     local anchor ---@type conduit.PromptAnchor?
     local win, first, last = self:_find_code_window(), self:_selection_rows()
-    if win and first and last and vim.api.nvim_get_current_win() == win then
+    if not self.project and win and first and last and vim.api.nvim_get_current_win() == win then
         anchor = { win = win, first = first, last = last }
     end
     prompt.open({
         anchor = anchor,
+        modal = self.project,
         commands = function()
             return self.session_id and self.agent:get_commands(self.session_id) or {}
         end,

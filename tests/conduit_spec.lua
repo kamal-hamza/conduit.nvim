@@ -1082,7 +1082,10 @@ test("inline: preload starts the agent; an open prompt's title fills in", functi
         return chunks_text(win, "title") == " M1 · auto "
     end, "the title to show the model: " .. chunks_text(win, "title"))
     local agent = assert(agents.get("preload"))
-    assert(agent.state == "ready" and #agent.last_commands > 0, "commands are known too")
+    -- Commands arrive just after session/new responds, like real agents send them.
+    wait_for(function()
+        return agent.state == "ready" and #agent.last_commands > 0
+    end, "commands to be known too")
 
     vim.api.nvim_win_close(win, true)
     vim.cmd("bwipeout!")
@@ -1161,6 +1164,37 @@ test("inline: request options reach the inline session", function()
     assert(option and option.current == "high", vim.inspect(option))
     job.agent:set_option(assert(job.session_id), "effort", "low")
     reset_sidebar()
+    vim.cmd("bwipeout!")
+end)
+
+test("inline: agents.<name>.models picks the model for inline and project requests", function()
+    local agent = extra_agent("scoped")
+    agent.spec.models = { inline = "fast", project = "smart" }
+    local inline = require("conduit.inline")
+    local function model_of(job)
+        wait_turn(job)
+        local option = require("conduit.options").find_option(job.agent:get_options(assert(job.session_id)), "model")
+        return option and option.current
+    end
+    local buf = inline_buf()
+    local job = inline.start_job({ agent = agent, buf = buf, line1 = 2, line2 = 3, instruction = "explain this" })
+    assert(model_of(job) == "fast")
+    reset_sidebar()
+    job = inline.start_job({ agent = agent, buf = buf, line1 = 1, line2 = 4, instruction = "why?", project = true })
+    assert(model_of(job) == "smart")
+    reset_sidebar()
+    -- The prompts' titles show the model each request will use.
+    assert(require("conduit.options").find_option(inline.options_for_new_request(agent), "model").current == "fast")
+    local project_opts = inline.options_for_new_request(agent, "project")
+    assert(require("conduit.options").find_option(project_opts, "model").current == "smart")
+    -- A model picked with :Conduit model (inline.options) wins over both.
+    local config = require("conduit.config").options
+    config.inline.options.model = "fast"
+    job = inline.start_job({ agent = agent, buf = buf, line1 = 1, line2 = 4, instruction = "why?", project = true })
+    assert(model_of(job) == "fast")
+    config.inline.options.model = nil
+    reset_sidebar()
+    drop_agent("scoped")
     vim.cmd("bwipeout!")
 end)
 
@@ -1506,6 +1540,119 @@ test("inline: answers stream into the sidebar, which never takes focus", functio
     assert(#job.history == 4, vim.inspect(job.history))
     reset_sidebar()
     assert(job.cleaned, "closing the sidebar's source ends the request")
+    vim.cmd("bwipeout!")
+end)
+
+test("prompt: :Conduit opens a centred modal over a darkened editor", function()
+    reset_sidebar()
+    local buf = inline_buf()
+    local code_win = vim.api.nvim_get_current_win()
+    local function floats()
+        return vim.tbl_filter(function(w)
+            return vim.api.nvim_win_get_config(w).relative ~= ""
+        end, vim.api.nvim_tabpage_list_wins(0))
+    end
+    vim.cmd("Conduit")
+    local win = vim.api.nvim_get_current_win()
+    local cfg = vim.api.nvim_win_get_config(win)
+    assert(vim.bo[vim.api.nvim_win_get_buf(win)].filetype == "conduit_input")
+    -- Centred in the window it was opened from.
+    assert(cfg.relative == "win" and cfg.win == code_win, vim.inspect(cfg))
+    local place = require("conduit.ui.hl").modal_placement(1, code_win)
+    assert(cfg.row == place.row and cfg.col == place.col and cfg.width == place.width, vim.inspect(cfg))
+    local shade = vim.tbl_filter(function(w)
+        return w ~= win
+    end, floats())[1]
+    assert(shade, "no backdrop")
+    local scfg = vim.api.nvim_win_get_config(shade)
+    assert(scfg.width == vim.o.columns and not scfg.focusable and scfg.zindex < (cfg.zindex or 50), vim.inspect(scfg))
+    assert(vim.wo[shade].winblend == 60 and vim.wo[shade].winhighlight:find("ConduitBackdrop", 1, true))
+    -- The modal grows with the text and stays centred.
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "one", "two", "three" })
+    vim.api.nvim_exec_autocmds("TextChanged", { buffer = 0 })
+    cfg = vim.api.nvim_win_get_config(win)
+    assert(cfg.height == 3 and cfg.row == require("conduit.ui.hl").modal_placement(3, code_win).row, vim.inspect(cfg))
+    -- Closing it lifts the backdrop.
+    vim.cmd.stopinsert()
+    press_here("q")
+    assert(#floats() == 0, "floats left: " .. vim.inspect(floats()))
+    assert(vim.api.nvim_get_current_win() == code_win)
+
+    -- With splits, it's centred in the split it was opened from, not the editor.
+    vim.cmd("rightbelow vsplit")
+    local right = vim.api.nvim_get_current_win()
+    assert(right ~= code_win)
+    vim.cmd("Conduit")
+    cfg = vim.api.nvim_win_get_config(0)
+    place = require("conduit.ui.hl").modal_placement(1, right)
+    assert(cfg.relative == "win" and cfg.win == right and cfg.col == place.col, vim.inspect(cfg))
+    -- Never wider than the split, even below `ui.modal.width.min`.
+    assert(cfg.width <= vim.api.nvim_win_get_width(right) - 2, vim.inspect(cfg))
+    -- Resizing the split re-centres it.
+    vim.api.nvim_win_set_width(right, 30)
+    vim.api.nvim_exec_autocmds("WinResized", {})
+    cfg = vim.api.nvim_win_get_config(0)
+    place = require("conduit.ui.hl").modal_placement(1, right)
+    assert(cfg.width == 26 and cfg.width == place.width and cfg.col == place.col, vim.inspect(cfg))
+    vim.cmd.stopinsert()
+    press_here("q")
+    vim.api.nvim_win_close(right, true)
+    vim.api.nvim_set_current_win(code_win)
+
+    -- A range still opens the inline prompt next to the lines.
+    vim.cmd("2,3Conduit")
+    cfg = vim.api.nvim_win_get_config(0)
+    assert(cfg.relative == "win" and #floats() == 1, vim.inspect(cfg))
+    vim.cmd.stopinsert()
+    press_here("q")
+
+    -- ui.modal.backdrop = false: no backdrop.
+    local ui = require("conduit.config").options.ui
+    ui.modal.backdrop = false
+    vim.cmd("Conduit")
+    assert(#floats() == 1)
+    vim.cmd.stopinsert()
+    press_here("q")
+    ui.modal.backdrop = 60
+    vim.api.nvim_set_current_buf(buf)
+    vim.cmd("bwipeout!")
+end)
+
+test("prompt: project requests attach the file and answer in the sidebar", function()
+    reset_sidebar()
+    clear_history()
+    local buf = inline_buf()
+    local win = vim.api.nvim_get_current_win()
+    local job = assert(conduit.prompt("!uppercase everything"))
+    assert(job.project and job.mode == "edit")
+    -- Nothing decorates the buffer; the sidebar shows progress from the start.
+    local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("conduit.inline"), 0, -1, {
+        details = true,
+    })
+    for _, m in ipairs(marks) do
+        assert(not m[4].line_hl_group and not m[4].virt_lines, vim.inspect(marks))
+    end
+    local sidebar = require("conduit.ui.sidebar")
+    assert(sidebar.is_open() and sidebar.source.job == job)
+    wait_turn(job)
+    assert(job.kind == "answer" and vim.api.nvim_get_current_win() == win)
+    local text = sidebar_text()
+    assert(text:find("Make the changes the request below asks for", 1, true), text)
+    assert(text:find("Request: uppercase everything", 1, true), text)
+    assert(text:find('\ntext <context name="current_file">', 1, true), text)
+    -- The reply is never written over the buffer: changes come from the agent's tools.
+    assert(
+        vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "keep", "local a = 1", "local b = 2", "keep" })
+    )
+    local entry = assert(history_entries()[1])
+    assert(entry.kind == "answer" and entry.project and entry.prompt == "uppercase everything", vim.inspect(entry))
+    local label = require("conduit.record").location_label(entry)
+    assert(label == "[No Name]", "no line range for project entries: " .. label)
+    local msgs = capture_notify(function()
+        press(assert(sidebar.buf), "a")
+    end)
+    assert(msgs[1] and msgs[1]:find("no lines to replace", 1, true), vim.inspect(msgs))
+    reset_sidebar()
     vim.cmd("bwipeout!")
 end)
 
@@ -2155,7 +2302,7 @@ end)
 -- API, components, status -------------------------------------------------------
 
 test("api: every :Conduit subcommand resolves", function()
-    local fns = { "inline", "ask", "edit", "answer", "sidebar", "history" }
+    local fns = { "inline", "prompt", "ask", "edit", "answer", "sidebar", "history" }
     vim.list_extend(fns, { "option", "sandbox_info", "cancel", "stop", "setup" })
     for _, fn in ipairs(fns) do
         assert(type(conduit[fn]) == "function", "missing conduit." .. fn)
@@ -2176,13 +2323,13 @@ test("api: every :Conduit subcommand resolves", function()
     end
     assert(rawget(conduit, "agent") == nil and rawget(conduit, "agents") == nil, "agents live in conduit.agents")
     local complete = vim.fn.getcompletion("Conduit ", "cmdline")
-    local subs = { "inline", "ask", "edit", "answer", "sidebar", "history" }
+    local subs = { "prompt", "inline", "ask", "edit", "answer", "sidebar", "history" }
     vim.list_extend(subs, { "model", "effort", "mode", "option", "sandbox", "cancel", "stop", "log" })
     for _, sub in ipairs(subs) do
         assert(vim.tbl_contains(complete, sub), "missing subcommand " .. sub)
     end
     assert(#complete == #subs, "unexpected subcommands: " .. vim.inspect(complete))
-    for _, plug in ipairs({ "inline", "ask", "edit", "answer", "sidebar", "history", "cancel", "model" }) do
+    for _, plug in ipairs({ "prompt", "inline", "ask", "edit", "answer", "sidebar", "history", "cancel", "model" }) do
         assert(vim.fn.maparg(("<Plug>(conduit-%s)"):format(plug), "n") ~= "", "missing <Plug>(conduit-" .. plug .. ")")
     end
     local info = table.concat(conduit.sandbox_info(), "\n")

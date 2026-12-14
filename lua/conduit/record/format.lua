@@ -13,7 +13,8 @@ end
 ---@return string
 function M.location_label(entry, display)
     local name = entry.file ~= "" and (display or as_is)(entry.file) or "[No Name]"
-    if entry.kind == "change" then
+    if entry.kind == "change" or entry.project then
+        -- Project requests are about the whole file (and beyond), not lines.
         return name
     end
     return ("%s:%d-%d"):format(name, entry.line1, entry.line2)

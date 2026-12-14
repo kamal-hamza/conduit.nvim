@@ -1,4 +1,4 @@
---- Inline requests as text: the prompt sent to the agent, and reading its
+--- Inline and project requests as text: the prompt sent to the agent, and reading its
 --- reply (edit or answer, the replacement lines). Pure.
 local build = require("conduit.prompt.build")
 local reply = require("conduit.prompt.reply")
@@ -6,6 +6,7 @@ local reply = require("conduit.prompt.reply")
 return {
     REPLACE = reply.REPLACE,
     build = build.build,
+    build_project = build.build_project,
     classify = reply.classify,
     extract_replacement = reply.extract_replacement,
     replacement_lines = reply.replacement_lines,

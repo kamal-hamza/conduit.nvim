@@ -24,4 +24,20 @@ function M.prompt_width(limits, avail, columns)
     return math.max(1, math.min(width, columns - 4))
 end
 
+---Where the modal prompt goes: centred in an area (a window, or the editor),
+---`limits` wide where it fits, and never wider than the area.
+---@param limits { min: integer, max: integer }
+---@param height integer Text lines, without the border
+---@param columns integer Width of the area
+---@param lines integer Height of the area
+---@return { row: integer, col: integer, width: integer }
+function M.modal_placement(limits, height, columns, lines)
+    -- The border takes a column on each side.
+    local width = math.max(1, math.min(M.prompt_width(limits, columns - 8, columns), columns - 2))
+    -- The border adds a cell on each side.
+    local row = math.max(0, math.floor((lines - height - 2) / 2))
+    local col = math.max(0, math.floor((columns - width - 2) / 2))
+    return { row = row, col = col, width = width }
+end
+
 return M

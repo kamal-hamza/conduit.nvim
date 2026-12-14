@@ -1,6 +1,7 @@
 --- A small floating prompt with `@` mention completion, used instead of
 --- vim.ui.input for inline requests.
 local acp = require("conduit.acp")
+local backdrop = require("conduit.ui.backdrop")
 local completion = require("conduit.mentions.completion")
 local component = require("conduit.ui.component")
 local hl = require("conduit.ui.hl")
@@ -26,6 +27,7 @@ local MAX_HEIGHT = 8
 ---@class conduit.PromptOpts
 ---@field mode? conduit.InlineMode Initial mode; omit for a prompt without modes
 ---@field anchor? conduit.PromptAnchor Range to open next to; defaults to the cursor
+---@field modal? boolean Centre the prompt in the editor over a darkened backdrop (`:Conduit`)
 ---@field commands? fun(): conduit.Command[] Agent commands to complete after a leading `/`
 ---@field options? fun(): conduit.Option[] Session options the request will use (model and effort
 ---are shown in the title)
@@ -129,12 +131,26 @@ function M.open(opts)
     end
 
     local anchor_win = opts.anchor and opts.anchor.win or vim.api.nvim_get_current_win()
-    local win_opts = vim.tbl_extend("force", M.float_placement(opts.anchor), {
-        width = hl.prompt_width(anchor_win),
+    ---Centred in the window the prompt was opened from (the editor if it's gone),
+    ---for modal prompts with `height` lines.
+    ---@param height integer
+    ---@return vim.api.keyset.win_config
+    local function modal_config(height)
+        if vim.api.nvim_win_is_valid(anchor_win) and vim.api.nvim_win_get_config(anchor_win).relative == "" then
+            local place = hl.modal_placement(height, anchor_win)
+            return { relative = "win", win = anchor_win, row = place.row, col = place.col, width = place.width }
+        end
+        local place = hl.modal_placement(height)
+        return { relative = "editor", row = place.row, col = place.col, width = place.width }
+    end
+    local placement = opts.modal and modal_config(1)
+        or vim.tbl_extend("force", M.float_placement(opts.anchor), { width = hl.prompt_width(anchor_win) })
+    local win_opts = vim.tbl_extend("force", placement, {
         height = 1,
         style = "minimal",
         border = hl.border(),
     })
+    local shade = opts.modal and backdrop.open() or nil
     local title = title_chunks()
     if title then
         win_opts.title, win_opts.title_pos = title, "left"
@@ -153,11 +169,16 @@ function M.open(opts)
     end
     -- The model and effort arrive once the agent has opened a session.
     local status_sub = status.subscribe(update_title)
+    local resize_au ---@type integer?
     vim.api.nvim_create_autocmd("BufWipeout", {
         buffer = buf,
         once = true,
         callback = function()
             status.unsubscribe(status_sub)
+            backdrop.close(shade)
+            if resize_au then
+                pcall(vim.api.nvim_del_autocmd, resize_au)
+            end
         end,
     })
     local function refresh()
@@ -169,13 +190,31 @@ function M.open(opts)
         end
         -- Grow with the text.
         local height = vim.api.nvim_win_text_height(win, {}).all
-        vim.api.nvim_win_set_height(win, math.max(1, math.min(MAX_HEIGHT, height)))
+        height = math.max(1, math.min(MAX_HEIGHT, height))
+        if opts.modal then
+            -- Stay centred as it grows.
+            vim.api.nvim_win_set_config(win, vim.tbl_extend("force", modal_config(height), { height = height }))
+        else
+            vim.api.nvim_win_set_height(win, height)
+        end
+    end
+    if opts.modal then
+        -- Editor resizes and split resizes both move the window it's centred in.
+        resize_au = vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
+            callback = function()
+                if shade then
+                    backdrop.resize(shade)
+                end
+                refresh()
+            end,
+        })
     end
 
     local function close()
         if vim.api.nvim_win_is_valid(win) then
             vim.api.nvim_win_close(win, true)
         end
+        backdrop.close(shade)
     end
     local function submit()
         local text = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"))

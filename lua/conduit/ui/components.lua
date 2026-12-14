@@ -89,7 +89,7 @@ define({
         local e = p.entry ---@type conduit.HistoryEntry
         local glyph = hl.glyph(e.kind)
         local name = e.file ~= "" and vim.fn.fnamemodify(e.file, ":~:.") or "[No Name]"
-        local where = e.kind == "change" and name or ("%s:%d"):format(name, e.line1 or 1)
+        local where = (e.kind == "change" or e.project) and name or ("%s:%d"):format(name, e.line1 or 1)
         local prompt = (e.prompt:gsub("\n.*", ""))
         if e.kind == "change" then
             local what = e.created and "created" or e.deleted_file and "deleted" or "changed"

@@ -26,16 +26,31 @@ M.jobs = Job.running
 -- Kept here for callers and tests that read replies.
 M.extract_replacement = prompts.extract_replacement
 
----The options an inline request on `agent` would start with: the agent's last
----known options with its defaults and `inline.options` applied. Empty before the
----agent has opened a session.
+---@alias conduit.RequestScope "inline"|"project"
+
+---Session options a request of `scope` sets on `agent`, over the agent's own
+---`options`: its model for the scope (`agents.<name>.models`), then
+---`inline.options` (what `:Conduit model` and friends set).
+---@param agent conduit.Agent
+---@param scope? conduit.RequestScope Defaults to "inline"
+---@return table<string, string>
+function M.request_options(agent, scope)
+    local models = agent.spec.models or {}
+    local model = models[scope or "inline"]
+    return vim.tbl_extend("force", model and { model = model } or {}, config.options.inline.options)
+end
+
+---The options a request of `scope` on `agent` would start with: the agent's
+---last known options with its defaults applied. Empty before the agent has
+---opened a session.
 ---@param agent? conduit.Agent
+---@param scope? conduit.RequestScope Defaults to "inline"
 ---@return conduit.Option[]
-function M.options_for_new_request(agent)
+function M.options_for_new_request(agent, scope)
     if not agent then
         return {}
     end
-    local defaults = vim.tbl_extend("force", agent.spec.options or {}, config.options.inline.options)
+    local defaults = vim.tbl_extend("force", agent.spec.options or {}, M.request_options(agent, scope))
     return acp.options.with_defaults(agent.last_options, defaults)
 end
 
@@ -80,6 +95,7 @@ end
 ---@field mode? conduit.InlineMode Defaults to "auto"
 ---@field options? table<string, string> Session options for this request, over `inline.options`
 ---@field continues? conduit.HistoryEntry An earlier answer this request follows up on
+---@field project? boolean About the whole project, the buffer attached (`:Conduit`)
 
 ---Start an inline request: mark the range, open a session and send the prompt.
 ---@param opts conduit.InlineOpts
@@ -90,17 +106,28 @@ function M.start_job(opts)
     local buf = opts.buf
     local path = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":~:.")
     path = path ~= "" and path or "[No Name]"
-    local text, extra, mode = prompts.build(opts, job.mode, {
+    local where = {
         line1 = job.line1,
         line2 = job.line2,
         path = path,
         ft = vim.bo[buf].filetype,
         code = table.concat(lines, "\n"),
-    })
+    }
+    local text, extra, mode
+    if opts.project then
+        -- An empty, unnamed buffer is no context worth sending.
+        local has_file = vim.api.nvim_buf_get_name(buf) ~= "" or where.code ~= ""
+        text, extra, mode = prompts.build_project(opts, job.mode, has_file and where or nil)
+    else
+        text, extra, mode = prompts.build(opts, job.mode, where)
+    end
     job.mode = mode
     if opts.continues then
         job.prior = (opts.continues.text or "") .. ("\n\n---\n\n**You:** %s\n\n"):format(opts.instruction)
         -- Asked from the sidebar: it shows the conversation from the start.
+        job:_show_answer()
+    elseif opts.project then
+        -- Nothing marks the lines: the sidebar shows the request's progress from the start.
         job:_show_answer()
     end
 
@@ -123,7 +150,11 @@ function M.start_job(opts)
                 job:_set_phase("thinking…")
                 job:_send_turn(text, opts.instruction, extra)
             end,
-            vim.tbl_extend("force", config.options.inline.options, opts.options or {}),
+            vim.tbl_extend(
+                "force",
+                M.request_options(job.agent, opts.project and "project" or "inline"),
+                opts.options or {}
+            ),
             { mcp = config.options.inline.mcp_servers }
         )
     end)
@@ -152,17 +183,20 @@ function M.follow_up_entry(entry, question)
             agent = agent,
             buf = buf,
             win = win ~= -1 and win or sidebar.find_code_window(),
-            line1 = entry.line1,
-            line2 = entry.line2,
+            line1 = entry.project and 1 or entry.line1,
+            line2 = entry.project and vim.api.nvim_buf_line_count(buf) or entry.line2,
             instruction = text,
-            mode = "ask",
+            -- Project follow-ups may change files again; line follow-ups only answer.
+            mode = entry.project and "auto" or "ask",
             continues = entry,
+            project = entry.project,
         })
     end
     if question then
         return run(question)
     end
     prompt.open({
+        modal = entry.project,
         commands = function()
             return agent:get_commands()
         end,
@@ -216,6 +250,62 @@ function M.request(line1, line2, instruction, mode)
         end,
         mode = mode or "auto",
         anchor = { win = win, first = line1 - 1, last = line2 - 1 },
+        on_submit = run,
+    })
+end
+
+---A request about the whole project, with the current buffer attached: the
+---agent reads and changes files with its own tools, and its reply streams into
+---the sidebar. Opens the modal prompt when `instruction` is omitted; a mode
+---prefix in `instruction` (`?` ask, `!` edit) overrides `mode`.
+---@param instruction? string
+---@param mode? conduit.InlineMode Defaults to "auto"
+---@return conduit.InlineJob? job When `instruction` is given
+function M.project_request(instruction, mode)
+    local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
+    if vim.bo[buf].buftype ~= "" then
+        -- From the sidebar or another special window: attach the last file instead.
+        local last = vim.g.conduit_last_buf
+        if last and vim.api.nvim_buf_is_valid(last) then
+            buf = last
+            local shown = vim.fn.bufwinid(last)
+            win = shown ~= -1 and shown or sidebar.find_code_window() or win
+        end
+    end
+    local agent_name = agents.inline_name()
+    ---@param text string
+    ---@param chosen? conduit.InlineMode
+    ---@return conduit.InlineJob?
+    local function run(text, chosen)
+        local agent = agents.get_or_create(agent_name)
+        if agent and vim.api.nvim_buf_is_valid(buf) then
+            return M.start_job({
+                agent = agent,
+                buf = buf,
+                win = win,
+                line1 = 1,
+                line2 = vim.api.nvim_buf_line_count(buf),
+                instruction = text,
+                mode = chosen or mode,
+                project = true,
+            })
+        end
+    end
+    if instruction and instruction ~= "" then
+        return run(input.parse_prefix(instruction, mode or "auto"))
+    end
+    prompt.open({
+        commands = function()
+            local agent = agents.get(agent_name)
+            return agent and agent:get_commands() or {}
+        end,
+        options = function()
+            return M.options_for_new_request(agents.get(agent_name), "project")
+        end,
+        mode = mode or "auto",
+        modal = true,
+        -- Centred on the window the request is about.
+        anchor = { win = win, first = 0, last = 0 },
         on_submit = run,
     })
 end

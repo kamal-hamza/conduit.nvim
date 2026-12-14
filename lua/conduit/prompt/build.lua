@@ -54,4 +54,53 @@ function M.build(opts, mode, where)
     return PROMPTS[mode] .. context, nil, mode
 end
 
+local PROJECT_PROMPTS = {
+    auto = [[You are working in the user's project from Neovim, with the whole project available to your tools. Do what the request below asks: if it asks for changes, make them in the files with your tools, then summarize what you changed in a few lines; otherwise answer concisely in Markdown.]],
+    edit = [[You are working in the user's project from Neovim, with the whole project available to your tools. Make the changes the request below asks for in the files, with your tools, then summarize what you changed in a few lines.]],
+    ask = [[You are answering a question about the user's project from Neovim, with the whole project available to your tools. Answer the request below concisely in Markdown. Don't change any files.]],
+}
+
+local PROJECT_CONTEXT = [[
+
+Files and context mentioned with @ in the request are attached%s.
+
+Request: %s]]
+
+---The current file, as a context block.
+---@param where { path: string, ft: string, code: string }
+---@return table
+local function file_block(where)
+    return {
+        type = "text",
+        text = ("<context name=%q>\nThe user is looking at `%s`:\n````%s\n%s\n````\n</context>"):format(
+            "current_file",
+            where.path,
+            where.ft,
+            where.code
+        ),
+    }
+end
+
+---The prompt for a request about the whole project (`:Conduit`): the agent
+---works with its own tools, the current file attached. Its reply is always an
+---answer; changes land in the files through the agent's tools.
+---@param opts { instruction: string, continues?: { text?: string } }
+---@param mode conduit.InlineMode
+---@param where? { path: string, ft: string, code: string } The current file, if there is one
+---@return string text, table[]? extra, conduit.InlineMode mode
+function M.build_project(opts, mode, where)
+    local extra = where and { file_block(where) } or nil
+    if input.split_command(opts.instruction) then
+        return opts.instruction, extra, mode
+    end
+    local note = where and (", and so is the file the user is looking at (`%s`)"):format(where.path) or ""
+    local text = PROJECT_PROMPTS[mode] .. PROJECT_CONTEXT:format(note, opts.instruction)
+    if opts.continues then
+        text = PROJECT_PROMPTS[mode]
+            .. CONTINUE:format(opts.continues.text or "")
+            .. PROJECT_CONTEXT:format(note, opts.instruction)
+    end
+    return text, extra, mode
+end
+
 return M

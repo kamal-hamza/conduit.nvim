@@ -16,4 +16,5 @@ return {
     key_hint_chunks = spans.key_hint_chunks,
     sidebar_width = layout.sidebar_width,
     prompt_width = layout.prompt_width,
+    modal_placement = layout.modal_placement,
 }

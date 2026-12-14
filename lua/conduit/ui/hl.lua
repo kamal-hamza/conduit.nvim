@@ -22,6 +22,7 @@ local GROUPS = {
     ConduitMuted = { link = "Comment" },
     ConduitTitleText = { link = "Title" },
     ConduitInlineAdded = { link = "DiffAdd" },
+    ConduitBackdrop = { bg = "#000000", ctermbg = 0 },
     ConduitPickerCursor = { link = "CursorLine" },
     ConduitPickerCurrent = { link = "Special" },
     ConduitPickerIndex = { link = "Comment" },
@@ -134,6 +135,20 @@ end
 function M.prompt_width(win)
     local avail = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_width(win) - 4 or vim.o.columns
     return model.prompt_width(config.options.ui.inline.width, avail, vim.o.columns)
+end
+
+---Placement of the modal prompt with `height` text lines: centred in `win`, or
+---in the editor when `win` is gone. Relative to `win` when it's given.
+---@param height integer
+---@param win? integer
+---@return { row: integer, col: integer, width: integer }
+function M.modal_placement(height, win)
+    local limits = config.options.ui.modal.width
+    if win and vim.api.nvim_win_is_valid(win) then
+        local w, h = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
+        return model.modal_placement(limits, height, w, h)
+    end
+    return model.modal_placement(limits, height, vim.o.columns, vim.o.lines - vim.o.cmdheight)
 end
 
 ---Footer chunks for key hints, e.g. `{ { "<CR>", "send" }, { "q", "close" } }`.

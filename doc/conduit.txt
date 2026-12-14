@@ -14,7 +14,7 @@ CONTENTS                                                    *conduit-contents*
 
 conduit.nvim is a minimal way to use AI coding agents in Neovim. It keeps
 Neovim a text editor: there is no chat panel. Select some lines and say what
-you want. Changes land in the file; explanations open in a
+you want, or run `:Conduit` to ask about the whole project (|conduit-project|). Changes land in the file; explanations open in a
 read-only sidebar that never takes focus. Everything the agent does is kept in
 a per-project history, and a sandbox decides what it may touch and run.
 
@@ -40,6 +40,7 @@ See https://agentclientprotocol.com for the protocol.
       icons = true,             -- true, false (ASCII) or "nerd"
       spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
       inline = { width = { min = 40, max = 84 } },
+      modal = { width = { min = 50, max = 100 }, backdrop = 60 },
       sidebar = { width = 0.35, position = "right" },
       border = nil,
       components = {},
@@ -65,10 +66,14 @@ See https://agentclientprotocol.com for the protocol.
 <
                                                             *conduit-options*
 Agents ~
-  `agents.{name}`         `{ cmd, args?, env?, options?, mcp_servers?,
-                        session_meta? }`. `options` are session options
-                        applied to every session, keyed by id or category,
-                        e.g. `{ model = "opus", effort = "high" }`.
+  `agents.{name}`         `{ cmd, args?, env?, options?, models?,
+                        mcp_servers?, session_meta? }`. `options` are session
+                        options applied to every session, keyed by id or
+                        category, e.g. `{ model = "opus", effort = "high" }`.
+                        `models` picks a model per kind of request:
+                        `{ inline = "haiku", project = "opus" }` (requests on
+                        lines, and the |conduit-project| prompt). It wins over
+                        `options.model`; `inline.options` wins over both.
                         `session_meta` is extra `_meta` for `session/new`.
 Inline ~
   `inline.agent`          Agent for requests (default: `default_agent`).
@@ -108,6 +113,8 @@ PATH, transport not supported) are skipped with a warning.
 ==============================================================================
 3. COMMANDS                                                 *conduit-commands*
 
+:Conduit                           Open the project prompt (|conduit-project|).
+:Conduit prompt [request]          Make a project request.
 :[range]Conduit                    Open the prompt for the lines.
 :[range]Conduit inline [request]   Edit the lines or answer about them.
 :[range]Conduit ask [question]     Answer about the lines, in the sidebar.
@@ -124,8 +131,8 @@ PATH, transport not supported) are skipped with a warning.
 :Conduit stop                      Kill all agent processes.
 :Conduit log                       Open the log file.
 
-<Plug> mappings: `<Plug>(conduit-inline)`, `-ask`, `-edit` (normal and visual
-mode), `-answer`, `-sidebar`, `-history`, `-cancel`, `-model`, `-options`.
+<Plug> mappings: `<Plug>(conduit-prompt)`, `<Plug>(conduit-inline)`, `-ask`,
+`-edit` (normal and visual mode), `-answer`, `-sidebar`, `-history`, `-cancel`, `-model`, `-options`.
 
 ==============================================================================
 4. INLINE REQUESTS                                            *conduit-inline*
@@ -144,6 +151,16 @@ In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-c>
 `:Conduit option`. While the agent works, a
 spinner and its name sit above the lines. Changes the request needs in other files are made by the
 agent's own tools and kept in the history (|conduit-changes|).
+
+                                                            *conduit-project*
+`:Conduit` without a range opens the project prompt: the same prompt, centred
+in the window it was run from (never wider than that window) over a darkened
+editor, with the same completion, title and modes. The request isn't about particular lines: the agent gets the current
+file attached and works on the whole project with its own tools. Its changes
+land in the files (|conduit-changes|) and its reply streams into the sidebar.
+Ask mode (`?`) tells it not to change files. `ui.modal.width` sizes the
+prompt; `ui.modal.backdrop` is how much of the editor shows through the
+backdrop, from 0 (black) to 100, or false for none.
 
                                                             *conduit-sidebar*
 Answers stream into a read-only split (`ui.sidebar`, filetype `conduit`,
@@ -305,6 +322,7 @@ Highlight groups, all defined with `default` links:
   ConduitInlineSign     DiagnosticInfo  Sign column mark on those lines
   ConduitInlineStatus   Comment         Agent name above them
   ConduitInlineAdded    DiffAdd         Lines an inline edit just wrote
+  ConduitBackdrop       bg #000000      Backdrop behind the project prompt
   ConduitMuted          Comment         Quiet text
   ConduitTitleText      Title           Titles
   ConduitPickerCursor   CursorLine      Picker row under the cursor
@@ -318,6 +336,8 @@ Highlight groups, all defined with `default` links:
 5. LUA API                                                       *conduit-api*
 
 require("conduit").setup({opts})         Configure the plugin.
+require("conduit").prompt({r?}, {mode?})  Project request (|conduit-project|);
+                                         returns the job when {r} is given.
 require("conduit").inline({l1}, {l2}, {r?}, {mode?})
                                          Inline request about lines; returns
                                          the job when {r} is given.

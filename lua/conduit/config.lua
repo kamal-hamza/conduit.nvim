@@ -8,6 +8,8 @@ M.version = "0.2.0"
 ---@field env? table<string, string> Extra environment variables
 ---@field options? table<string, string> Session options applied to every new session, keyed by
 ---option id or category, e.g. `{ model = "opus", effort = "high", mode = "acceptEdits" }`
+---@field models? { inline?: string, project?: string } Model for inline requests on lines and for
+---project requests (`:Conduit`), over `options.model`
 ---@field mcp_servers? conduit.McpServers MCP servers for this agent, replacing global ones of the
 ---same name; `false` leaves a global server out
 ---@field session_meta? table Extra `_meta` for `session/new`, merged over what the sandbox sends
@@ -21,6 +23,7 @@ M.version = "0.2.0"
 ---@field icons boolean|"nerd"
 ---@field spinner string[]
 ---@field inline { width: { min: integer, max: integer } }
+---@field modal { width: { min: integer, max: integer }, backdrop: integer|false }
 ---@field sidebar { width: number, position: "right"|"left" }
 ---@field border? string|string[]
 ---@field components table<string, fun(props: table, builtin: fun(props: table): table): table>
@@ -81,6 +84,14 @@ M.defaults = {
         inline = {
             -- Width of the inline prompt, in columns.
             width = { min = 40, max = 84 },
+        },
+        -- The `:Conduit` prompt about the whole project: centred in the current window,
+        -- over a darkened editor.
+        modal = {
+            width = { min = 50, max = 100 },
+            -- How much of the editor shows through the backdrop: 0 (black) to 100 (no
+            -- darkening), or false for no backdrop.
+            backdrop = 60,
         },
         -- Where answers are shown. `width` is a fraction of the editor (<= 1) or columns.
         sidebar = { width = 0.35, position = "right" },

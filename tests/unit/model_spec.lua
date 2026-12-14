@@ -19,6 +19,13 @@ test("model: window sizes", function()
     )
     assert(model.prompt_width({ min = 40, max = 80 }, 60, 200) == 60)
     assert(model.prompt_width({ min = 40, max = 80 }, 10, 30) == 26)
+    -- The modal is centred, border included, and narrows on small editors.
+    assert(
+        vim.deep_equal(model.modal_placement({ min = 50, max = 100 }, 1, 200, 41), { row = 19, col = 49, width = 100 })
+    )
+    assert(model.modal_placement({ min = 50, max = 100 }, 3, 60, 20).width == 52)
+    -- A split narrower than `min`: the modal fits inside it, border included.
+    assert(vim.deep_equal(model.modal_placement({ min = 50, max = 100 }, 1, 40, 10), { row = 3, col = 1, width = 36 }))
 end)
 
 test("model: history list filters by scope and query", function()
