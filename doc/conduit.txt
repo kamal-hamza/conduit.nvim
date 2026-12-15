@@ -329,9 +329,11 @@ for chips, so markdown's own conceals (the backticks of `code`) hide too.
                   a path or a special's name, {kind} "file", "dir", "image"
                   or "special"
 
-Directories and specials, and files without an icon plugin, use conduit's
-glyphs: Nerd Font ones with an icon plugin or `ui.icons = "nerd"`, none with
-`ui.icons = true` or false. `:checkhealth conduit` shows where icons come from.
+Specials always use conduit's glyphs, and so do directories with
+nvim-web-devicons (it has no directory icons; mini.icons gives its own), and
+files without an icon plugin. They're Nerd Font glyphs with an icon plugin or
+`ui.icons = "nerd"`, none with `ui.icons = true` or false. A function replaces
+all of them. `:checkhealth conduit` shows where icons come from.
 
 A chip takes its colour from the theme: its accent group's colour on a tint
 of it over the prompt's background (rebuilt after |:colorscheme|). An accent
