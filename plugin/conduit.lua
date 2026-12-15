@@ -3,7 +3,8 @@ if vim.g.loaded_conduit then
 end
 vim.g.loaded_conduit = true
 
--- Own filetypes keep markdown linters and LSPs away; registering the parser keeps highlighting and markview.
+-- The prompt's filetype (and the sidebar's, with `ui.sidebar.filetype = "conduit"`)
+-- keeps markdown plugins away; registering the parser keeps them highlighted.
 vim.treesitter.language.register("markdown", { "conduit", "conduit_input" })
 
 -- Remember the last regular buffer, for `@buffer` and `@selection` mentions.

@@ -1727,7 +1727,7 @@ test("inline: answers stream into the sidebar, which never takes focus", functio
     assert(text:find("This code **adds** things.", 1, true), text)
     assert(text:find("```lua\nreturn 42\n```", 1, true), text)
     local sbuf = assert(sidebar.buf)
-    assert(vim.bo[sbuf].filetype == "conduit" and not vim.bo[sbuf].modifiable)
+    assert(vim.bo[sbuf].filetype == "markdown" and vim.b[sbuf].conduit_sidebar and not vim.bo[sbuf].modifiable)
     -- Nothing was written to the code; its decorations are gone but the range is kept.
     assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "local a = 1")
     local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("conduit.inline"), 0, -1, {})
@@ -1747,6 +1747,129 @@ test("inline: answers stream into the sidebar, which never takes focus", functio
     reset_sidebar()
     assert(job.cleaned, "closing the sidebar's source ends the request")
     vim.cmd("bwipeout!")
+end)
+
+test("sidebar: markdown plugins attach with the user's own settings, and hear streamed text", function()
+    reset_sidebar()
+    local code_buf = inline_buf()
+    local code_win = vim.api.nvim_get_current_win()
+    vim.wo[code_win].conceallevel = 1
+    local group = vim.api.nvim_create_augroup("conduit_test_markdown", { clear = true })
+    local seen = {} ---@type { win: integer, buf: integer }[]
+    local changes = {} ---@type integer[]
+    -- A stand-in for a markdown renderer and a user's ftplugin settings.
+    vim.api.nvim_create_autocmd("FileType", {
+        group = group,
+        pattern = "markdown",
+        callback = function(ev)
+            seen[#seen + 1] = { win = vim.api.nvim_get_current_win(), buf = ev.buf }
+            vim.wo.conceallevel = 3
+            vim.keymap.set("n", "f", "<Nop>", { buffer = ev.buf })
+            vim.api.nvim_create_autocmd("TextChanged", {
+                group = group,
+                buffer = ev.buf,
+                callback = function()
+                    changes[#changes + 1] = vim.api.nvim_buf_line_count(ev.buf)
+                end,
+            })
+        end,
+    })
+    local ok, err = pcall(function()
+        local job = assert(conduit.inline(2, 3, "explain this"))
+        wait_turn(job)
+        local sidebar = require("conduit.ui.sidebar")
+        local sbuf, swin = assert(sidebar.buf), assert(sidebar.win)
+        assert(#seen >= 1 and seen[1].buf == sbuf, vim.inspect(seen))
+        assert(seen[1].win == swin, "the ftplugin runs in the sidebar's window")
+        assert(vim.wo[swin].conceallevel == 3, "the user's setting wins over conduit's default")
+        assert(vim.wo[code_win].conceallevel == 1, "the code window is untouched")
+        assert(vim.wo[swin].winfixwidth)
+        local f = vim.api.nvim_buf_call(sbuf, function()
+            return vim.fn.maparg("f", "n", false, true)
+        end)
+        assert(f.desc ~= nil, "conduit's keys win over the filetype's")
+        local lines = vim.api.nvim_buf_line_count(sbuf)
+        wait_for(function()
+            return changes[#changes] == lines
+        end, "TextChanged after the last write")
+        assert(vim.api.nvim_buf_get_lines(code_buf, 1, 2, false)[1] == "local a = 1")
+
+        -- Reopening the sidebar sets the filetype again in its new window.
+        sidebar.close()
+        sidebar.toggle()
+        assert(#seen == 2 and seen[2].win == sidebar.win, vim.inspect(seen))
+    end)
+    vim.api.nvim_del_augroup_by_id(group)
+    reset_sidebar()
+    vim.cmd("bwipeout! " .. code_buf)
+    assert(ok, err)
+end)
+
+test("sidebar: plugins that skip nofile buffers are attached when their filetypes include it", function()
+    reset_sidebar()
+    local attached = {} ---@type integer[]
+    local filetypes = { "markdown" }
+    local saved = {
+        markview = package.loaded["markview"],
+        spec = package.loaded["markview.spec"],
+        actions = package.loaded["markview.actions"],
+    }
+    package.loaded["markview"] = {}
+    package.loaded["markview.spec"] = {
+        get = function(path)
+            assert(path[1] == "preview" and path[2] == "filetypes")
+            return filetypes
+        end,
+    }
+    package.loaded["markview.actions"] = {
+        attach = function(buf)
+            attached[#attached + 1] = buf
+        end,
+    }
+    local ok, err = pcall(function()
+        local sidebar = require("conduit.ui.sidebar")
+        sidebar.toggle()
+        assert(#attached == 1 and attached[1] == sidebar.buf, vim.inspect(attached))
+        sidebar.close()
+        filetypes = { "quarto" }
+        sidebar.toggle()
+        assert(#attached == 1, "not attached when the user's filetypes leave markdown out")
+    end)
+    package.loaded["markview"] = saved.markview
+    package.loaded["markview.spec"] = saved.spec
+    package.loaded["markview.actions"] = saved.actions
+    reset_sidebar()
+    assert(ok, err)
+end)
+
+test("sidebar: ui.sidebar.filetype keeps markdown plugins away", function()
+    reset_sidebar()
+    local ui = require("conduit.config").options.ui
+    ui.sidebar.filetype = "conduit"
+    local fired = false
+    local id = vim.api.nvim_create_autocmd("FileType", {
+        pattern = "markdown",
+        callback = function()
+            fired = true
+        end,
+    })
+    local code_buf = inline_buf()
+    local ok, err = pcall(function()
+        local job = assert(conduit.inline(2, 3, "explain this"))
+        wait_turn(job)
+        local sbuf = assert(require("conduit.ui.sidebar").buf)
+        assert(vim.bo[sbuf].filetype == "conduit" and not fired)
+        assert(vim.treesitter.highlighter.active[sbuf] or not pcall(vim.treesitter.language.add, "markdown"))
+        -- Requests can't start from the sidebar, whatever its filetype.
+        vim.api.nvim_buf_call(sbuf, function()
+            assert(conduit.inline(1, 1, "x") == nil)
+        end)
+    end)
+    vim.api.nvim_del_autocmd(id)
+    ui.sidebar.filetype = "markdown"
+    reset_sidebar()
+    vim.cmd("bwipeout! " .. code_buf)
+    assert(ok, err)
 end)
 
 test("prompt: :Conduit opens a centred modal over a darkened editor", function()

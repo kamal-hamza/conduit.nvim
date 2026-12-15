@@ -214,7 +214,7 @@ end
 ---@return conduit.InlineJob? job When `instruction` is given
 function M.request(line1, line2, instruction, mode)
     local buf, win = vim.api.nvim_get_current_buf(), vim.api.nvim_get_current_win()
-    if vim.bo[buf].filetype == "conduit" then
+    if vim.b[buf].conduit_sidebar then
         vim.notify("[conduit] make requests from a file, not the sidebar (f follows up)", vim.log.levels.INFO)
         return nil
     end
