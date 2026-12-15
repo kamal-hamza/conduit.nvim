@@ -31,6 +31,14 @@
 -- MCP: `--mcp=http,sse` advertises those transports. Every session method echoes
 -- the `mcpServers` it received in `_meta.mcpServers`.
 --
+-- Client-hosted MCP (`--acp-mcp`): advertises `mcpCapabilities.acp` and keeps
+-- the `type = "acp"` server each session declares. `mcp-list` asks it for
+-- `server/discover` and `tools/list` and says the tool names. `mcp-call <json>`
+-- takes `{ tool, args, permission? }`: reports the tool call (named
+-- `mcp__<server>__<tool>`, as Claude's adapter does), asks permission unless
+-- `permission = false`, then sends `tools/call` through `mcp/message` and says
+-- `result <isError> <text>`.
+--
 -- Terminals: `term <json>` takes `{ create = <terminal/create params>, steps = {...} }`,
 -- creates the terminal, shows it in a tool call, then runs each step: "wait",
 -- "output", "kill", "release", or "sleep:<ms>". Each result (or error) is said on
@@ -52,7 +60,12 @@ for _, a in ipairs(argv) do
     for transport in (a:match("^%-%-mcp=(.+)$") or ""):gmatch("[^,]+") do
         mcp_caps[transport] = true
     end
+    if a == "--acp-mcp" then
+        mcp_caps.acp = true
+    end
 end
+-- The client-hosted MCP server each session declared, by session id.
+local acp_servers = {}
 
 ---@class MockSession
 ---@field cwd string
@@ -240,6 +253,11 @@ local sessions = 0
 handlers["session/new"] = function(params)
     sessions = sessions + 1
     local sid = sessions == 1 and "mock-session" or ("mock-session-" .. sessions)
+    for _, server in ipairs(params.mcpServers or {}) do
+        if server.type == "acp" then
+            acp_servers[sid] = server
+        end
+    end
     store[sid] = { cwd = params.cwd, updated_at = now(), history = {} }
     advertise(sid)
     if legacy then
@@ -452,6 +470,79 @@ local function disk_change(sid, op, path)
     end
     update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "completed", content = content })
     say(sid, "done " .. op)
+    return { stopReason = "end_turn" }
+end
+
+---An inner MCP request to the session's client-hosted server.
+---@param sid string
+---@param method string
+---@param params table
+---@param tool_call_id? string
+---@return table? result, table? err
+local function mcp_request(sid, method, params, tool_call_id)
+    local server = acp_servers[sid]
+    if not server then
+        return nil, { message = "no client-hosted MCP server" }
+    end
+    params._meta = {
+        ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+        ["io.modelcontextprotocol/clientCapabilities"] = vim.empty_dict(),
+    }
+    local outer, err = request("mcp/message", {
+        serverId = server.serverId,
+        requestId = "r" .. next_id,
+        method = method,
+        params = params,
+        sessionId = sid,
+        toolCallId = tool_call_id,
+    })
+    if err then
+        return nil, err
+    end
+    return outer.result, outer.error
+end
+
+local mcp_calls = 0
+
+---`mcp-call`: one of the client's tools, the way Claude's adapter runs it.
+---@param sid string
+---@param spec { tool: string, args: table, permission?: boolean }
+local function mcp_call(sid, spec)
+    mcp_calls = mcp_calls + 1
+    local id = "mcp-" .. mcp_calls
+    local name = ("mcp__%s__%s"):format(acp_servers[sid] and acp_servers[sid].name or "?", spec.tool)
+    update(sid, {
+        sessionUpdate = "tool_call",
+        toolCallId = id,
+        name = name,
+        title = name,
+        kind = "other",
+        status = "pending",
+        rawInput = spec.args,
+        _meta = { claudeCode = { toolName = name } },
+    })
+    if spec.permission ~= false then
+        local perm = request("session/request_permission", {
+            sessionId = sid,
+            toolCall = { toolCallId = id, rawInput = spec.args, _meta = { claudeCode = { toolName = name } } },
+            options = {
+                { optionId = "allow", name = "Allow", kind = "allow_once" },
+                { optionId = "reject", name = "Reject", kind = "reject_once" },
+            },
+        })
+        if perm.outcome.optionId ~= "allow" then
+            update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "failed" })
+            say(sid, "refused")
+            return { stopReason = "end_turn" }
+        end
+    end
+    local result, err = mcp_request(sid, "tools/call", { name = name, arguments = spec.args }, id)
+    update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "completed" })
+    if err then
+        say(sid, "error " .. vim.json.encode(err))
+    else
+        say(sid, ("result %s %s"):format(tostring(result.isError), result.content[1].text))
+    end
     return { stopReason = "end_turn" }
 end
 
@@ -670,6 +761,30 @@ handlers["session/prompt"] = function(params)
     end
     if text == "display" then
         return display_terminal(sid)
+    end
+    local call = text:match("^mcp%-call (.+)$")
+    if call then
+        return mcp_call(sid, vim.json.decode(call))
+    end
+    if text == "mcp-list" then
+        local discovered, derr = mcp_request(sid, "server/discover", {})
+        local listed, lerr = mcp_request(sid, "tools/list", {})
+        if derr or lerr then
+            say(sid, "error " .. vim.json.encode(derr or lerr))
+        else
+            local names = vim.tbl_map(function(t)
+                return t.name
+            end, listed.tools)
+            say(
+                sid,
+                ("%s %s: %s"):format(
+                    discovered._meta["io.modelcontextprotocol/serverInfo"].name,
+                    discovered.supportedVersions[1],
+                    table.concat(names, ",")
+                )
+            )
+        end
+        return { stopReason = "end_turn" }
     end
     if text == "caps" then
         say(sid, "\ncaps " .. vim.json.encode(client_caps))

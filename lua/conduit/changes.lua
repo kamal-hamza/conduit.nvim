@@ -5,6 +5,7 @@
 --- file are reloaded from disk, unless they have unsaved changes.
 local acp = require("conduit.acp")
 local diff = require("conduit.diff")
+local edits = require("conduit.edits")
 local fs = require("conduit.fs")
 local history = require("conduit.history")
 
@@ -25,6 +26,7 @@ local M = {}
 ---@field content? table[]
 ---@field locations? table[]
 ---@field paths table<string, true> Canonical paths snapshotted for it
+---@field own? boolean One of conduit's own tools
 
 ---@type table<string, conduit.ChangedFile>
 local files = {}
@@ -161,6 +163,11 @@ local function track(handler, call)
     tools[handler] = mine
     local tool = mine[call.toolCallId] or { paths = {} }
     mine[call.toolCallId] = tool
+    -- conduit's own tools put their edits in buffers and record them themselves.
+    tool.own = tool.own or edits.tools.tool_of_call(call) ~= nil
+    if tool.own then
+        return tool
+    end
     for _, field in ipairs({ "kind", "status", "content", "locations" }) do
         if call[field] ~= nil then
             tool[field] = call[field]

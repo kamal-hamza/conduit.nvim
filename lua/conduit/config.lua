@@ -72,6 +72,12 @@ M.version = "0.2.0"
 ---@field picker "float"|"select"|fun(items: conduit.HistoryItem[], ctx: conduit.HistoryPickerCtx) How `:Conduit history` lists entries
 ---@field quickfix "copen"|false|fun(title: string) How `:Conduit history qf` opens the list it sets
 
+---@class conduit.EditsConfig
+---@field route "auto"|"disk" "auto": agents that support it edit through conduit's tools, into
+---buffers; "disk": they use their own tools, which change files on disk
+---@field review boolean Ask before each edit is applied
+---@field max_wait integer Milliseconds an edit waits for you to leave insert mode in its buffer
+
 ---@class conduit.CommandPolicy
 ---@field default "ask"|"allow"|"deny" For commands no rule matches
 ---@field allow string[] Lua patterns; a command runs without asking when every part matches one
@@ -103,6 +109,7 @@ M.version = "0.2.0"
 ---@field mentions? { completion?: string } Deprecated: `completion.engine`
 ---@field terminal conduit.TerminalConfig
 ---@field sandbox conduit.SandboxConfig
+---@field edits conduit.EditsConfig
 ---@field log_level integer
 M.defaults = {
     default_agent = "claude",
@@ -262,6 +269,16 @@ M.defaults = {
             unavailable = "ask",
         },
         bypass = false,
+    },
+    -- How the agent changes files. With "auto", agents that can (Claude) get conduit's own
+    -- read/edit/write tools instead of theirs: edits go into the buffers you have open (locked
+    -- while pending, saved by you) and straight to disk for files you don't.
+    edits = {
+        route = "auto",
+        -- Ask before each edit is applied, with the new text shown under the lines.
+        review = false,
+        -- How long an edit waits for you to leave insert mode in its buffer, in ms.
+        max_wait = 3000,
     },
     log_level = vim.log.levels.WARN,
 }

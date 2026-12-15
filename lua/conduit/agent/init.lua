@@ -12,6 +12,7 @@ local log = require("conduit.log")
 local mcp = require("conduit.mcp")
 local sandbox = require("conduit.sandbox")
 local status = require("conduit.ui.status")
+local tools = require("conduit.tools")
 
 -- The rest of the methods, by topic.
 require("conduit.agent.options")
@@ -134,12 +135,33 @@ end
 ---@param handler conduit.SessionHandler
 ---@param cb fun(err: string?, session_id: string?, result: table?)
 ---@param overrides? table<string, string>
----@param opts? { mcp?: boolean } `mcp = false` opens the session without MCP servers
+---@param opts? { mcp?: boolean, tools?: boolean } `mcp = false` opens the session without the
+---configured MCP servers, `tools = false` without conduit's file tools
 function Agent:new_session(cwd, handler, cb, overrides, opts)
     local defaults = vim.tbl_extend("force", self.spec.options or {}, overrides or {})
     local servers = (opts and opts.mcp == false) and {} or mcp.session_servers(self)
+    local with_tools = not (opts and opts.tools == false) and tools.is_enabled(self)
+    if with_tools then
+        table.insert(servers, tools.server_entry(self))
+    end
     local params = { cwd = cwd, mcpServers = servers } ---@type table
-    local meta = vim.tbl_deep_extend("force", sandbox.session_meta() or {}, self.spec.session_meta or {})
+    local meta = vim.tbl_deep_extend(
+        "force",
+        sandbox.session_meta() or {},
+        with_tools and tools.session_meta() or {},
+        self.spec.session_meta or {}
+    )
+    if with_tools then
+        -- Lists merge by index: keep the user's disallowed tools and conduit's.
+        local own = vim.tbl_get(self.spec.session_meta or {}, "claudeCode", "options", "disallowedTools")
+        local list = vim.tbl_get(tools.session_meta(), "claudeCode", "options", "disallowedTools")
+        for _, name in ipairs(type(own) == "table" and own or {}) do
+            if not vim.tbl_contains(list, name) then
+                table.insert(list, name)
+            end
+        end
+        meta.claudeCode.options.disallowedTools = list
+    end
     if next(meta) then
         params._meta = meta
     end
@@ -234,6 +256,7 @@ function Agent:send_prompt(session_id, prompt, cb)
         local handler = self.sessions[session_id] ---@type conduit.SessionHandler?
         if handler then
             changes.on_turn_done(handler)
+            tools.on_turn_done(handler)
         end
         cb(err and Agent.error_message(err) or nil, result)
     end)

@@ -81,7 +81,7 @@ function M.preload()
             if serr then
                 log.debug("preload: " .. serr)
             end
-        end, nil, { mcp = false })
+        end, nil, { mcp = false, tools = false })
     end)
 end
 

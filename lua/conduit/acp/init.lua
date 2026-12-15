@@ -8,6 +8,7 @@ return {
     tool = require("conduit.acp.tool"),
     permission = require("conduit.acp.permission"),
     mcp = require("conduit.acp.mcp"),
+    mcp_server = require("conduit.acp.mcp_server"),
     jsonrpc = require("conduit.acp.jsonrpc"),
     session = require("conduit.acp.session"),
     terminal = require("conduit.acp.terminal"),
