@@ -12,6 +12,8 @@ M.version = "0.2.0"
 ---project requests (`:Conduit`), over `options.model`
 ---@field mcp_servers? conduit.McpServers MCP servers for this agent, replacing global ones of the
 ---same name; `false` leaves a global server out
+---@field protocol? 1|2 ACP version to ask for; by default v2, falling back to v1 when the agent
+---only speaks that. 1 skips asking for v2.
 ---@field session_meta? table Extra `_meta` for `session/new`, merged over what the sandbox sends
 ---(e.g. `{ claudeCode = { options = { ... } } }` for Claude's adapter)
 

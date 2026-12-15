@@ -3633,3 +3633,90 @@ test("status: usage_update records context use for the session", function()
     assert(info.context and info.context.percent == 42, vim.inspect(info.context))
     assert(info.model and info.effort and info.state == "ready", vim.inspect(info))
 end)
+
+-- ACP v2 ----------------------------------------------------------------------
+
+test("acp v2: agents that speak v2 get it; the rest fall back to v1", function()
+    local v1 = assert(agents.get_or_create())
+    v1:start(function() end)
+    wait_for(function()
+        return v1.state == "ready"
+    end, "v1 agent")
+    assert(v1.version == 1, tostring(v1.version))
+    local agent = extra_agent("v2", "--v2", "--acp-mcp")
+    assert(agent.version == 2, tostring(agent.version))
+    local caps = assert(agent.info).agentCapabilities
+    assert(caps.promptCapabilities.image == true and caps.mcpCapabilities.acp == true, vim.inspect(caps))
+    assert(agent:has_session_capability("close"))
+    -- No client file system or terminals in v2.
+    local s = session("v2")
+    send(s, "caps")
+    assert(s.text == "\ncaps {}" or s.text == "\ncaps []", s.text)
+    -- A turn ends with the state_update to idle.
+    s.text = ""
+    send(s, "hello")
+    assert(s.text:find("you said: hello", 1, true), s.text)
+    -- Commands come with session/new; options are set the v2 way.
+    assert(#agent:get_commands(s.session_id) == 2)
+    local set_err
+    local done = false
+    agent:set_option(assert(s.session_id), "effort", "low", function(err)
+        set_err, done = err, true
+    end)
+    wait_for(function()
+        return done
+    end, "set_config_option")
+    assert(not set_err, set_err)
+    local effort = assert(require("conduit.acp").options.find_option(agent:get_options(s.session_id), "effort"))
+    assert(effort.current == "low", vim.inspect(effort))
+    drop_agent("v2")
+    -- Or v1 when asked.
+    require("conduit.config").options.agents.pinned =
+        { cmd = vim.v.progpath, args = { "-l", "tests/mock_agent.lua", "--v2" }, protocol = 1 }
+    local pinned = assert(agents.get_or_create("pinned"))
+    pinned:start(function() end)
+    wait_for(function()
+        return pinned.state == "ready"
+    end, "pinned agent")
+    assert(pinned.version == 1, tostring(pinned.version))
+    drop_agent("pinned")
+end)
+
+test("acp v2: a turn whose idle arrives before the prompt's answer still ends", function()
+    extra_agent("early", "--v2", "--v2-idle-first")
+    local s = session("early")
+    send(s, "hello")
+    assert(s.text:find("you said: hello", 1, true), s.text)
+    drop_agent("early")
+end)
+
+test("acp v2: tool calls, permission requests and display terminals", function()
+    extra_agent("v2", "--v2", "--acp-mcp")
+    local s = session("v2")
+    -- A permission request's subject goes through the policy: this one names a path outside.
+    capture_notify(function()
+        send(s, "run")
+    end)
+    assert(s.text:find("chose reject", 1, true) and s.decisions.r1 == "deny", s.text)
+    assert(s.tools.r1 and s.tools.r1.title == "echo one\necho two", vim.inspect(s.tools.r1))
+    -- Commands the agent ran itself arrive as terminal updates.
+    s.text = ""
+    send(s, "display")
+    local term = assert(s.agent:find_terminal("disp-1"))
+    assert(term:output_text():find("building\n", 1, true), term:output_text())
+    assert(term:exit_description() == "exit code 2", tostring(term:exit_description()))
+    -- conduit's tools work the same.
+    local path = temp_file({ "a", "b" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    s.text = ""
+    send(
+        s,
+        "mcp-call "
+            .. vim.json.encode({ tool = "edit", args = { file_path = path, old_string = "b", new_string = "B" } })
+    )
+    assert(s.text:find("^result false Edited"), s.text)
+    assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "B")
+    changes_cleanup()
+    drop_agent("v2")
+end)

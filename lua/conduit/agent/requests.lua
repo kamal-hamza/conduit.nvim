@@ -65,6 +65,9 @@ function Agent:_on_request(method, params, respond)
     elseif vim.startswith(method, "terminal/") then
         self:_handle_terminal_request(method, params, respond)
     elseif method == "session/request_permission" then
+        if self.version == acp.v2.VERSION then
+            params = acp.v2.permission_request(params)
+        end
         local session = self.sessions[params.sessionId]
         if not session then
             return respond(nil, acp.session.permission_result(nil))

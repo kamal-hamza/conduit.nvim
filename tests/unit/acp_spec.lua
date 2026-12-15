@@ -124,3 +124,71 @@ test("acp: client-hosted MCP server messages (MCP-over-ACP)", function()
     assert(vim.deep_equal(server.message_result(nil, { code = 1 }), { error = { code = 1 } }))
     assert(server.message_result({ x = 1 }).result.x == 1)
 end)
+
+test("acp: v2 messages read as the v1 shapes conduit uses", function()
+    local v2 = acp.v2
+    local info = v2.agent_info({
+        protocolVersion = 2,
+        capabilities = { session = { prompt = { image = {} }, mcp = { http = {}, acp = {} }, title = {} } },
+        authMethods = { { methodId = "login", name = "Log in", type = "agent" } },
+    })
+    local caps = info.agentCapabilities
+    assert(caps.promptCapabilities.image and not caps.promptCapabilities.audio)
+    assert(caps.mcpCapabilities.http and caps.mcpCapabilities.acp and not caps.mcpCapabilities.stdio)
+    assert(caps.sessionCapabilities.close and caps.sessionCapabilities.title)
+    assert(info.authMethods[1].id == "login")
+
+    -- The first update for a tool call is its `tool_call`; diffs list their paths.
+    local seen = {}
+    local first = assert(v2.session_update({
+        sessionUpdate = "tool_call_update",
+        toolCallId = "t",
+        name = "mcp__conduit__edit",
+        content = { { type = "diff", changes = { { operation = "modify", path = "/p/a" } } } },
+    }, seen))
+    assert(first.sessionUpdate == "tool_call" and first.content[1].path == "/p/a", vim.inspect(first))
+    assert(first._meta.claudeCode.toolName == "mcp__conduit__edit")
+    local later = assert(v2.session_update({ sessionUpdate = "tool_call_update", toolCallId = "t" }, seen))
+    assert(later.sessionUpdate == "tool_call_update")
+
+    -- Terminals the agent runs become the display-terminal `_meta`.
+    local term = assert(v2.session_update({
+        sessionUpdate = "terminal_update",
+        terminalId = "x",
+        exitStatus = { exitCode = 1 },
+    }, seen))
+    local display = assert(acp.terminal.display_update(term._meta))
+    assert(display.id == "x" and display.exit.exitCode == 1)
+    local chunk =
+        assert(v2.session_update({ sessionUpdate = "terminal_output_chunk", terminalId = "x", data = "hi" }, seen))
+    assert(assert(acp.terminal.display_update(chunk._meta)).delta == "hi")
+    assert(v2.session_update({ sessionUpdate = "agent_message", messageId = "m" }, seen) == nil)
+    local options = assert(v2.session_update({
+        sessionUpdate = "config_option_update",
+        configOptions = { { configId = "model", name = "Model", type = "select", currentValue = "a", options = {} } },
+    }, seen))
+    assert(options.configOptions[1].id == "model")
+
+    -- Permission requests name a subject.
+    local perm = v2.permission_request({
+        sessionId = "s",
+        title = "Run ls",
+        subject = { type = "command", command = "ls", cwd = "/p", toolCallId = "c" },
+        options = {},
+    })
+    assert(
+        perm.toolCall.toolCallId == "c" and perm.toolCall.rawInput.command == "ls" and perm.toolCall.title == "Run ls"
+    )
+    perm = v2.permission_request({
+        sessionId = "s",
+        title = "Edit",
+        subject = { type = "tool_call", toolCall = { toolCallId = "t" } },
+    })
+    assert(perm.toolCall.toolCallId == "t" and perm.toolCall.title == "Edit" and perm.toolCall.sessionUpdate == nil)
+
+    -- Turns end with idle; requests are renamed or completed.
+    assert(v2.turn_result({ state = "idle", stopReason = "cancelled" }).stopReason == "cancelled")
+    assert(select(2, v2.turn_result({ state = "idle", stopReason = "error", error = { message = "boom" } })) == "boom")
+    assert(v2.request_params("session/set_config_option", { configId = "x", value = "y" }).type == "id")
+    assert(v2.METHODS.authenticate == "auth/login")
+end)

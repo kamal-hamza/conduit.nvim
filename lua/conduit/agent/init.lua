@@ -42,6 +42,8 @@ function Agent.new(name, spec)
         waiting = {},
         terminals = {},
         terminal_count = 0,
+        seen_tools = {},
+        turns = {},
     }, Agent)
 end
 
@@ -83,19 +85,27 @@ function Agent:start(cb)
     end
     self.rpc = rpc
 
-    rpc:request(
-        "initialize",
-        acp.session.initialize_params(config.options.terminal.enabled, config.version),
-        function(e, result)
-            if e then
+    ---Ask for `version`. An agent that answers with v1 (or refuses v2) is
+    ---initialized again the v1 way: ACP lets a client repeat `initialize` to fall back.
+    ---@param version integer
+    local function initialize(version)
+        local params = version == acp.v2.VERSION and acp.v2.initialize_params(config.version)
+            or acp.session.initialize_params(config.options.terminal.enabled, config.version)
+        rpc:request("initialize", params, function(e, result)
+            result = result or {}
+            if version == acp.v2.VERSION and (e or result.protocolVersion ~= acp.v2.VERSION) then
+                return initialize(1)
+            elseif e then
                 rpc:stop()
                 return self:_finish_start("initialize failed: " .. Agent.error_message(e))
             end
-            self.info = result or {}
+            self.version = version
+            self.info = version == acp.v2.VERSION and acp.v2.agent_info(result) or result
             self.state = "ready"
             self:_finish_start(nil)
-        end
-    )
+        end)
+    end
+    initialize(self.spec.protocol == 1 and 1 or acp.v2.VERSION)
 end
 
 function Agent:_finish_start(err)
@@ -117,6 +127,10 @@ end
 function Agent:_request(method, params, cb)
     if not self.rpc then
         return cb({ code = acp.session.INTERNAL_ERROR, message = ("%s is not running"):format(self.name) })
+    end
+    if self.version == acp.v2.VERSION then
+        params = acp.v2.request_params(method, params)
+        method = acp.v2.METHODS[method] or method
     end
     self.rpc:request(method, params, cb)
 end
@@ -178,11 +192,20 @@ function Agent:new_session(cwd, handler, cb, overrides, opts)
                 return cb(Agent.error_message(err))
             end
             result = result or {}
+            local commands ---@type table[]?
+            if self.version == acp.v2.VERSION then
+                result, commands = acp.v2.session_result(result)
+            end
             local sid = result.sessionId
             if type(sid) ~= "string" then
                 return cb("session/new returned no session id")
             end
             self.sessions[sid] = handler
+            self.seen_tools[sid] = {}
+            if commands then
+                self.commands[sid] = commands
+                self.last_commands = commands
+            end
             self:_store_options(sid, acp.options.from_session(result))
             self:_apply_default_options(sid, defaults, function()
                 cb(nil, sid, result)
@@ -207,6 +230,8 @@ function Agent:close_session(sid, cb)
     self.options[sid] = nil
     self.usage[sid] = nil
     self.commands[sid] = nil
+    self.seen_tools[sid] = nil
+    self.turns[sid] = nil
     self:_release_terminals(sid)
     if not self.rpc or not self:has_session_capability("close") then
         return cb(nil)
@@ -252,14 +277,58 @@ end
 ---@param prompt table[] ACP ContentBlocks
 ---@param cb fun(err: string?, result: table?)
 function Agent:send_prompt(session_id, prompt, cb)
-    self:_request("session/prompt", { sessionId = session_id, prompt = prompt }, function(err, result)
+    ---@param err? string
+    ---@param result? table
+    local function finish(err, result)
         local handler = self.sessions[session_id] ---@type conduit.SessionHandler?
         if handler then
             changes.on_turn_done(handler)
             tools.on_turn_done(handler)
         end
-        cb(err and Agent.error_message(err) or nil, result)
+        cb(err, result)
+    end
+    local params = { sessionId = session_id, prompt = prompt }
+    if self.version ~= acp.v2.VERSION then
+        return self:_request("session/prompt", params, function(err, result)
+            finish(err and Agent.error_message(err) or nil, result)
+        end)
+    end
+    -- v2 answers at once; the turn ends with a `state_update` to idle (`_on_state_update`).
+    local turn = { finish = finish } ---@type conduit.Turn
+    self.turns[session_id] = turn
+    self:_request("session/prompt", params, function(err)
+        if err then
+            self.turns[session_id] = nil
+            return finish(Agent.error_message(err))
+        end
+        turn.accepted = true
+        local ended = turn.ended
+        if ended then
+            self.turns[session_id] = nil
+            finish(ended.err, ended.result)
+        end
     end)
+end
+
+---A v2 session's state changed: `idle` ends the turn in flight.
+---@param sid string
+---@param update table
+function Agent:_on_state_update(sid, update)
+    local turn = self.turns[sid]
+    if not turn then
+        return
+    elseif update.state == "running" then
+        turn.running = true
+    elseif update.state == "idle" and (turn.running or turn.accepted) then
+        -- An idle from before the prompt was taken up isn't this turn's end.
+        local result, err = acp.v2.turn_result(update)
+        if turn.accepted then
+            self.turns[sid] = nil
+            turn.finish(err, result)
+        else
+            turn.ended = { result = result, err = err }
+        end
+    end
 end
 
 ---@param session_id string
@@ -278,6 +347,16 @@ end
 function Agent:_on_notification(method, params)
     if method == "session/update" then
         local sid, update = params.sessionId, params.update
+        if self.version == acp.v2.VERSION then
+            if update.sessionUpdate == "state_update" then
+                return self:_on_state_update(sid, update)
+            end
+            self.seen_tools[sid] = self.seen_tools[sid] or {}
+            update = acp.v2.session_update(update, self.seen_tools[sid])
+            if not update then
+                return
+            end
+        end
         if update.sessionUpdate == "config_option_update" then
             self:_store_options(sid, acp.options.from_config_options(update.configOptions or {}))
         elseif update.sessionUpdate == "usage_update" then
@@ -302,8 +381,8 @@ function Agent:_on_notification(method, params)
         end
         local session = self.sessions[sid] ---@type conduit.SessionHandler?
         if session then
-            changes.on_update(session, params.update)
-            session:on_update(params.update)
+            changes.on_update(session, update)
+            session:on_update(update)
         end
     else
         log.debug(("%s: unhandled notification %s"):format(self.name, method))
@@ -320,6 +399,8 @@ function Agent:_on_exit(code)
     self.options = {}
     self.usage = {}
     self.commands = {}
+    self.seen_tools = {}
+    self.turns = {}
     for _, term in pairs(self.terminals) do
         term:release()
     end

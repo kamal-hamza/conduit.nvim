@@ -85,6 +85,34 @@ function M.check()
         vim.health.info("Inline requests run without MCP servers (`inline.mcp_servers`)")
     end
 
+    vim.health.start("conduit.nvim: edits")
+    local tools = require("conduit.tools")
+    local any_started = false
+    for name, agent in vim.spairs(agents) do
+        if agent.info then
+            any_started = true
+            local proto = ("ACP v%d"):format(agent.version or 1)
+            if tools.is_enabled(agent) then
+                vim.health.ok(("%s (%s): edits go into buffers through conduit's tools"):format(name, proto))
+            elseif options.edits.route == "disk" then
+                vim.health.info(
+                    ('%s (%s): edits files with its own tools (`edits.route = "disk"`)'):format(name, proto)
+                )
+            else
+                vim.health.warn(
+                    ("%s (%s): edits files on disk with its own tools; it doesn't take MCP servers on the connection"):format(
+                        name,
+                        proto
+                    ),
+                    { "Open buffers are reloaded after its edits; ones with unsaved changes are left alone" }
+                )
+            end
+        end
+    end
+    if not any_started then
+        vim.health.info("Start an agent to see whether its edits go into buffers")
+    end
+
     vim.health.start("conduit.nvim: prompt content")
     local any_prompt = false
     for name, agent in vim.spairs(agents) do
