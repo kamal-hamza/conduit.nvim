@@ -34,7 +34,7 @@ M.version = "0.2.0"
 ---@field spinner string[]
 ---@field inline { width: { min: integer, max: integer } }
 ---@field modal { width: { min: integer, max: integer }, height: { min: integer, max: integer }, backdrop: integer|false }
----@field sidebar { width: number, position: "right"|"left" }
+---@field sidebar { width: number, position: "right"|"left", filetype: string }
 ---@field border? conduit.Border
 ---@field components table<string, fun(props: table, builtin: fun(props: table): table): table>
 
@@ -114,7 +114,9 @@ M.defaults = {
             backdrop = 60,
         },
         -- Where answers are shown. `width` is a fraction of the editor (<= 1) or columns.
-        sidebar = { width = 0.35, position = "right" },
+        -- `filetype` "markdown" lets your markdown renderer, ftplugin and previewers
+        -- attach to answers with your own config; "conduit" keeps them all away.
+        sidebar = { width = 0.35, position = "right", filetype = "markdown" },
         -- Border for conduit floats. nil: prompts follow 'winborder'.
         border = nil,
         -- Replace or add components by name (see :h conduit-components).

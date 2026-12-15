@@ -60,4 +60,19 @@ function M.age(seconds)
     return ("%dd"):format(seconds / 86400)
 end
 
+---The first line (1-based) where `old` and `new` differ, or nil when they're
+---equal. Streaming text only grows at the end, so writing from there leaves
+---the rest of the buffer, and whatever is drawn on it, alone.
+---@param old string[]
+---@param new string[]
+---@return integer?
+function M.first_difference(old, new)
+    for i = 1, math.max(#old, #new) do
+        if old[i] ~= new[i] then
+            return i
+        end
+    end
+    return nil
+end
+
 return M

@@ -125,6 +125,16 @@ previous one, which stays in the history. In the sidebar:
 | `q` | Close the sidebar |
 | `g?` | List the keys |
 
+The sidebar is a markdown buffer (filetype `markdown`), so the markdown setup
+you already have applies to answers with your own settings: a renderer such as
+markview.nvim or render-markdown.nvim, your `ftplugin/markdown` options
+(`conceallevel`, `wrap`, `spell`, ...) and previewers like
+`:MarkdownPreview`. conduit tells them when streamed text arrives. Without a
+renderer, answers stay plain markdown with treesitter highlighting. Language
+servers don't attach to the sidebar (it isn't a file), and diagnostics are off
+in it. Set `ui.sidebar.filetype = "conduit"` to keep markdown plugins away from
+answers altogether.
+
 ### History
 
 Everything the agent does is kept per project in
@@ -302,7 +312,8 @@ require("conduit").setup({
     inline = { width = { min = 40, max = 84 } },  -- the prompt
     -- :Conduit's prompt; backdrop: 0 (black) to 100 (no dimming), or false
     modal = { width = { min = 40, max = 80 }, height = { min = 6, max = 20 }, backdrop = 60 },
-    sidebar = { width = 0.35, position = "right" }, -- fraction of the editor, or columns
+    -- width: fraction of the editor, or columns; filetype "conduit" keeps markdown plugins away
+    sidebar = { width = 0.35, position = "right", filetype = "markdown" },
     border = nil,          -- nil follows 'winborder'
     components = {},       -- see :h conduit-components
   },

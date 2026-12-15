@@ -22,6 +22,12 @@ function M.check()
         vim.health.warn("treesitter `markdown` parser not found: answers in the sidebar won't be highlighted")
     end
 
+    local sidebar_ft = config.options.ui.sidebar.filetype
+    vim.health.info(
+        sidebar_ft == "markdown"
+                and "answers: filetype `markdown`, so your markdown renderer and settings apply (see :h conduit-markdown)"
+            or ("answers: filetype `%s`, markdown plugins stay away"):format(sidebar_ft)
+    )
     vim.health.info("completion: " .. require("conduit.completion").describe())
     vim.health.info("mention icons: " .. require("conduit.ui.icons").describe())
 

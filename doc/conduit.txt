@@ -44,7 +44,8 @@ See https://agentclientprotocol.com for the protocol.
       inline = { width = { min = 40, max = 84 } },
       modal = { width = { min = 40, max = 80 }, height = { min = 6, max = 20 },
                 backdrop = 60 },
-      sidebar = { width = 0.35, position = "right" },
+      sidebar = { width = 0.35, position = "right",
+                  filetype = "markdown" },  -- |conduit-markdown|
       border = nil,
       components = {},
     },
@@ -168,9 +169,8 @@ size the prompt; `ui.modal.backdrop` is how much of the editor shows through
 the backdrop, from 0 (black) to 100, or false for none.
 
                                                             *conduit-sidebar*
-Answers stream into a read-only split (`ui.sidebar`, filetype `conduit`,
-parsed as markdown). It never takes focus on its own; `:Conduit answer` gets
-you in. Its winbar shows what the agent is doing. A new answer replaces the
+Answers stream into a read-only split (`ui.sidebar`). It never takes focus
+on its own; `:Conduit answer` gets you in. Its winbar shows what the agent is doing. A new answer replaces the
 previous one, which stays in the history. Keys:
 
   f         Follow up in the same session. On a history entry, a new
@@ -182,6 +182,18 @@ previous one, which stays in the history. Keys:
   <C-c>     Cancel the reply
   q         Close the sidebar
   g?        List the keys
+
+                                                           *conduit-markdown*
+The sidebar is a markdown buffer (filetype `markdown`), so the markdown setup
+you already have applies to answers with your own settings: a renderer such
+as markview.nvim or render-markdown.nvim, your `ftplugin/markdown` options
+('conceallevel', 'wrap', 'spell', ...) and previewers like `:MarkdownPreview`.
+conduit sets the filetype from inside the sidebar's window, so window options
+land there, and fires |TextChanged| for the buffer as streamed text arrives.
+Without a renderer, answers stay plain markdown with treesitter highlighting.
+Language servers don't attach to the sidebar (it isn't a file), and
+diagnostics are off in it. `ui.sidebar.filetype = "conduit"` keeps markdown
+plugins away from answers altogether (still highlighted as markdown).
 
                                                             *conduit-history*
 Everything the agent does is kept per project, as JSONL under

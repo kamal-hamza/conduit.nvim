@@ -22,8 +22,9 @@ agent may touch and which commands it may run. Keep new features inside that
 shape; don't grow a chat back.
 
 Pure Lua, no build step, no runtime dependencies. Requires Neovim >= 0.11.
-Completion engines (blink.cmp, nvim-cmp, mini.completion, coc.nvim) and markview.nvim
-are optional integrations.
+Completion engines (blink.cmp, nvim-cmp, mini.completion, coc.nvim) are optional
+integrations. Markdown renderers aren't integrations: the sidebar is a markdown
+buffer, and whatever the user has attaches to it (`ui/markdown.lua`).
 
 ## Commands
 
@@ -140,7 +141,8 @@ lua/conduit/
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
   ui/permission.lua     Permission requests via vim.ui.select (with the sandbox's reason)
-  ui/render.lua         markview.nvim integration
+  ui/markdown.lua       The sidebar as a markdown buffer: filetype set in its window, TextChanged
+                        after writes, attaching plugins that skip nofile buffers (GATES)
 tests/
   run.lua               Minimal test runner (test(), wait_for())
   unit/<module>_spec.lua  Unit tests for the pure modules (no setup, no agent)
@@ -218,13 +220,23 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
 
 ## Gotchas learned the hard way
 
-- **Filetypes.** The sidebar uses `conduit` and the prompt `conduit_input`, not
-  `markdown`, so markdown linters and LSPs leave them alone. The
-  `vim.treesitter.language.register` call lives in `plugin/conduit.lua`. If it
-  only runs when some module loads, highlighting and markview silently break
-  for code paths that never load that module.
-- **markview** ignores `nofile` buffers, so `ui/render.lua` attaches it
-  explicitly and re-renders (debounced) after programmatic edits.
+- **Filetypes.** The sidebar is `markdown` (`ui.sidebar.filetype`), so the
+  user's renderer, ftplugin and previewers apply with their own config;
+  conduit never renders markdown or calls a renderer's API. Language servers
+  stay away because it's `nofile` (`vim.lsp.enable` skips those), and
+  diagnostics are off in it. Recognise the sidebar by `b:conduit_sidebar`,
+  never by filetype. The prompt stays `conduit_input`: completion and chips
+  depend on it. The `vim.treesitter.language.register` call for `conduit` and
+  `conduit_input` lives in `plugin/conduit.lua`; if it only ran when some
+  module loads, highlighting would silently break for code paths that never
+  load that module.
+- **Markdown plugins in the sidebar.** Set its filetype inside the sidebar
+  window (`nvim_win_call`), or ftplugins' `setlocal` lands on the code window;
+  set it again whenever the window reopens, and map conduit's keys after.
+  Programmatic writes to a buffer that isn't current fire no TextChanged, so
+  `markdown.changed()` fires it (debounced) inside `nvim_buf_call`. Plugins
+  that skip `nofile` buffers by default (markview) get one call in `GATES`,
+  only when their own filetype list includes the sidebar's.
 - **Completion engines.** Don't write a source per engine: the items come
   from `input` as LSP CompletionItems and `completion/lsp.lua` serves them, so
   anything that reads Neovim's LSP client shows them with the user's own

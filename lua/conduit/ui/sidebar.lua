@@ -7,9 +7,9 @@ local help_float = require("conduit.ui.help_float")
 local history = require("conduit.history")
 local history_view = require("conduit.history.view")
 local hl = require("conduit.ui.hl")
+local markdown = require("conduit.ui.markdown")
 local model = require("conduit.model")
 local record = require("conduit.record")
-local render = require("conduit.ui.render")
 local surface = require("conduit.ui.surface")
 local text = require("conduit.text")
 
@@ -136,13 +136,12 @@ local function ensure_buf()
     local buf = vim.api.nvim_create_buf(false, true)
     vim.bo[buf].bufhidden = "hide"
     vim.bo[buf].swapfile = false
-    -- Parsed as markdown (see plugin/conduit.lua) without markdown's linters and LSPs.
-    vim.bo[buf].filetype = "conduit"
     vim.bo[buf].modifiable = false
+    -- Marks the buffer for conduit, whatever its filetype (`ui.sidebar.filetype`).
+    vim.b[buf].conduit_sidebar = true
     pcall(vim.api.nvim_buf_set_name, buf, "conduit://answer")
+    -- A linter attached through the filetype may run; its findings aren't shown.
     vim.diagnostic.enable(false, { bufnr = buf })
-    map_keys(buf)
-    render.attach_markview(buf)
     M.buf = buf
     return buf
 end
@@ -181,16 +180,22 @@ local function open_win()
         win = -1,
         width = sidebar_width(),
     })
+    -- Defaults for reading: the filetype's ftplugin and the user's FileType
+    -- autocmds run after these, so their settings win.
     vim.wo[win].wrap = true
     vim.wo[win].linebreak = true
     vim.wo[win].conceallevel = 2
+    vim.wo[win].spell = false
+    vim.wo[win].cursorline = false
     vim.wo[win].number = false
     vim.wo[win].relativenumber = false
     vim.wo[win].signcolumn = "no"
     vim.wo[win].foldcolumn = "0"
-    vim.wo[win].spell = false
+    markdown.setup(buf, win)
+    -- What the sidebar needs to work, after the ftplugin: a fixed width, and
+    -- conduit's keys over any the filetype mapped.
     vim.wo[win].winfixwidth = true
-    vim.wo[win].cursorline = false
+    map_keys(buf)
     M.win = win
 end
 
@@ -224,10 +229,14 @@ function M.render_text()
         return
     end
     local lines = vim.split(source_text(), "\n", { plain = true })
-    vim.bo[buf].modifiable = true
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modifiable = false
-    render.schedule_rerender(buf)
+    local from = text.first_difference(vim.api.nvim_buf_get_lines(buf, 0, -1, false), lines)
+    if from then
+        -- Only the part that changed: streamed text grows at the end.
+        vim.bo[buf].modifiable = true
+        vim.api.nvim_buf_set_lines(buf, from - 1, -1, false, vim.list_slice(lines, from))
+        vim.bo[buf].modifiable = false
+        markdown.changed(buf)
+    end
     local win = M.win
     if win and vim.api.nvim_win_is_valid(win) and vim.api.nvim_get_current_win() ~= win then
         local job = M.source.job
