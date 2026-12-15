@@ -58,7 +58,9 @@ M.consumers = {
             return package.loaded["cmp"].visible()
         end,
         accept = function()
-            package.loaded["cmp"].confirm({ select = true })
+            -- Typed as any: the tests' stand-in for cmp would otherwise fix its type.
+            local cmp = package.loaded["cmp"] ---@type any
+            cmp.confirm({ select = true })
         end,
         show = function()
             package.loaded["cmp"].complete()
@@ -226,8 +228,9 @@ function M.attach(buf)
         -- coc leaves `nofile` buffers alone unless asked, and only loads a vim
         -- source once a buffer of its filetype is attached.
         vim.b[buf].coc_force_attach = 1
-        if exclusive() then
-            M.consumers.coc.exclusive(buf)
+        local coc = M.consumers.coc
+        if exclusive() and coc.exclusive then
+            coc.exclusive(buf)
         end
         return
     end

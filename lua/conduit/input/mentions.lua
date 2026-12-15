@@ -17,6 +17,35 @@ function M.mention_tokens(text)
     return out
 end
 
+---@class conduit.MentionSpan
+---@field start integer 0-based byte column of the `@`
+---@field finish integer 0-based byte column just past the name (exclusive)
+---@field name string The name that resolved: as written, or without trailing punctuation
+---@field target any What `resolve` returned for it
+
+---Where the mentions in `line` are, for those `resolve` knows. Names are tried
+---as written, then without trailing sentence punctuation, like `mention_tokens`,
+---so a span covers exactly what a prompt sends.
+---@param line string
+---@param resolve fun(name: string): any? Nil for names that aren't mentions
+---@return conduit.MentionSpan[]
+function M.mention_spans(line, resolve)
+    local out = {} ---@type conduit.MentionSpan[]
+    -- Padded so a mention at the start also follows whitespace; `at` is then one past the `@`'s 0-based column.
+    for at, token in (" " .. line):gmatch("%s()@(" .. M.PATH_CHARS .. "+)") do
+        local start = at - 2
+        local stripped = token:gsub("[%.,;:!?]+$", "")
+        for _, name in ipairs(stripped ~= token and stripped ~= "" and { token, stripped } or { token }) do
+            local target = resolve(name)
+            if target ~= nil then
+                table.insert(out, { start = start, finish = start + 1 + #name, name = name, target = target })
+                break
+            end
+        end
+    end
+    return out
+end
+
 ---If the text before the cursor ends in a mention being typed, return the
 ---1-based byte index of its `@` and the text typed after it.
 ---@param before string

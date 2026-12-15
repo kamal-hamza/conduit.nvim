@@ -11,7 +11,7 @@ Store.__index = Store
 M.Store = Store
 
 ---Mix the store into a model class: `setmetatable(Class, { __index = Store })`.
----@generic T
+---@generic T: table
 ---@param class T
 ---@return T
 function M.extend(class)

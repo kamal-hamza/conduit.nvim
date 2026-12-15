@@ -42,7 +42,7 @@ function M.open()
         })
     )
     vim.wo[win].winhighlight = "Normal:ConduitBackdrop,NormalFloat:ConduitBackdrop"
-    vim.wo[win].winblend = math.max(0, math.min(100, tonumber(blend) or 60))
+    vim.wo[win].winblend = math.floor(math.max(0, math.min(100, tonumber(blend) or 60)))
     return win
 end
 

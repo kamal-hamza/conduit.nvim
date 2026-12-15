@@ -16,7 +16,7 @@ test("acp: options from legacy modes and models, stepping and defaults", functio
     local grouped = acp.options.from_config_options({
         { id = "e", category = "thought_level", options = { { options = { { value = "hi", name = "High" } } } } },
     })
-    assert(acp.options.find_option(grouped, "effort").choices[1].name == "High")
+    assert(assert(acp.options.find_option(grouped, "effort")).choices[1].name == "High")
 end)
 
 test("acp: usage", function()
@@ -51,12 +51,12 @@ test("acp: permission descriptions, prompts and options", function()
     }, function(p)
         return (p:gsub("^/p/", ""))
     end)
-    assert(info.title == "run a command" and info.paths[1] == "a:2" and info.command[1] == "make")
+    assert(info.title == "run a command" and info.paths[1] == "a:2" and assert(info.command)[1] == "make")
     local prompt = acp.permission.prompt_text("mock", info, "not allowed")
     assert(prompt == "mock wants to run a command\nkind: execute\n  a:2\n$ make\nsandbox: not allowed", prompt)
     local options = { { kind = "allow_always", optionId = "aa" }, { kind = "reject_always", optionId = "ra" } }
     assert(acp.permission.option_for(options, "allow") == nil)
-    assert(acp.permission.option_for(options, "deny").optionId == "ra")
+    assert(assert(acp.permission.option_for(options, "deny")).optionId == "ra")
     assert(acp.permission.is_bypass("bypassPermissions") and not acp.permission.is_bypass("default"))
 end)
 
@@ -104,5 +104,5 @@ test("acp: display terminal updates from _meta", function()
         terminal_output_delta = { terminal_id = "t", data = "x" },
         terminal_exit = { terminal_id = "t", exit_code = 2 },
     }))
-    assert(u.id == "t" and u.delta == "x" and u.output == nil and u.exit.exitCode == 2)
+    assert(u.id == "t" and u.delta == "x" and u.output == nil and assert(u.exit).exitCode == 2)
 end)

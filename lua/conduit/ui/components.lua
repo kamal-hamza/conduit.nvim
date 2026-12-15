@@ -77,6 +77,19 @@ define({
     end,
 })
 
+---An `@` mention in a prompt, drawn over its text. Props: `label`, `hl` (the
+---chip's group), `icon` ("" for none), `icon_hl?`, `kind` (`file`, `dir`,
+---`image`, `special`), `name` (path or special name), `empty?`.
+define({
+    name = "MentionChip",
+    render = function(p)
+        if p.icon == "" then
+            return { { " " .. p.label .. " ", p.hl } }
+        end
+        return { { " " .. p.icon .. " ", p.icon_hl or p.hl }, { p.label .. " ", p.hl } }
+    end,
+})
+
 local format_age = text.age
 M.age = format_age
 
@@ -101,7 +114,7 @@ define({
             { where .. "  ", "ConduitContext" },
             { prompt, p.cursor and "ConduitPickerCursor" or nil },
             { outcome, "ConduitMuted" },
-            { "  " .. format_age(math.max(0, p.now - e.time)), "ConduitMuted" },
+            { "  " .. format_age(math.floor(math.max(0, p.now - e.time))), "ConduitMuted" },
         }
     end,
 })

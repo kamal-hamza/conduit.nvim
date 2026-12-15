@@ -8,7 +8,7 @@ local function entry(fields)
         "keep",
         fields,
         { id = "1", time = 1, kind = "answer", file = "/p/a.lua", line1 = 1, line2 = 2, prompt = "" }
-    )
+    ) --[[@as conduit.HistoryEntry]]
 end
 
 test("record: merging stored records, patches and removals", function()
@@ -29,11 +29,11 @@ test("record: building entries", function()
     assert(record.change_line("@@ -1,2 +7,3 @@") == 7 and record.change_line("") == 1)
     assert(select(2, record.edit_range(4, {})) == 5)
     local term = { command = "ls", exit = { exitCode = 1 } }
-    function term:exit_description()
+    function term.exit_description(_)
         return "exit code 1"
     end
     local act = record.activity({ "t1" }, { t1 = { title = "Read\nfile", kind = "read" } }, { term })
-    assert(act.tools[1].title == "Read" and act.commands[1].exit == "exit code 1")
+    assert(assert(act.tools)[1].title == "Read" and assert(act.commands)[1].exit == "exit code 1")
     assert(record.activity({}, {}, {}).tools == nil)
 end)
 

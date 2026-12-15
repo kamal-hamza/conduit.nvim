@@ -1,7 +1,7 @@
 --- conduit's own popup (`vim.fn.complete`), for when there's no completion
 --- engine: it opens after `@` or a leading `/` and refreshes on every keystroke.
+local icons = require("conduit.ui.icons")
 local input = require("conduit.input")
-local mention_items = require("conduit.mentions.completion")
 
 local M = {}
 
@@ -28,10 +28,15 @@ local function popup_item(item)
             equal = 1,
         }
     end
-    local icon = mention_items.item_icon({ word = data.word, kind = data.kind })
+    local kind = data.kind == "buffer" and "file" or data.kind
+    if kind == "file" and input.is_image_name(data.word) then
+        kind = "image"
+    end
+    local icon = icons.get(data.path or data.word, kind)
     return {
-        word = data.word,
-        abbr = icon .. " " .. data.word,
+        -- With the trailing space files and specials get, so they turn into chips.
+        word = item.textEdit.newText,
+        abbr = icon ~= "" and (icon .. " " .. data.word) or data.word,
         kind = data.kind,
         menu = item.detail,
         icase = 1,
@@ -47,9 +52,12 @@ function M.refresh(buf)
     local first = items[1]
     if not first then
         -- An `@` with no matches still closes a stale popup; commands only open with matches.
+        -- So does leaving a mention (deleting a chip right after another one leaves the popup open).
         local target = input.completion_target(vim.api.nvim_get_current_line():sub(1, col), row - 1)
         if target and target.kind == "mention" then
             vim.fn.complete(target.start + 1, {})
+        elseif vim.fn.pumvisible() == 1 then
+            vim.fn.complete(col + 1, {})
         end
         return
     end

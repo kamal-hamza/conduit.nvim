@@ -47,7 +47,7 @@ end
 ---@param diff string
 ---@return integer
 function M.change_line(diff)
-    return math.max(1, tonumber(diff:match("@@ %-%d+,?%d* %+(%d+)")) or 1)
+    return math.max(1, math.floor(tonumber(diff:match("@@ %-%d+,?%d* %+(%d+)")) or 1))
 end
 
 ---1-based lines of an edit that put `new` at row `first` (0-based).

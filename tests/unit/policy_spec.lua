@@ -64,7 +64,7 @@ test("policy: tool calls, options, session meta and the summary", function()
     assert(policy.check_tool({ kind = "edit" }, ctx({ enabled = false })) == "allow")
     assert(policy.check_tool({ kind = "fetch" }, ctx({ enabled = false })) == "ask")
     assert(vim.deep_equal(policy.tool_paths({ rawInput = { path = "a" } }, ctx()), { "/p/a" }))
-    local mode = { id = "mode", category = "mode", choices = {} }
+    local mode = { id = "mode", name = "Mode", category = "mode", choices = {} }
     assert(policy.check_option(mode, "bypassPermissions", ctx().sandbox))
     assert(policy.check_option(mode, "bypassPermissions", ctx({ bypass = true }).sandbox) == nil)
     local meta = assert(policy.session_meta(ctx().sandbox, { "/p", "/tmp" }))

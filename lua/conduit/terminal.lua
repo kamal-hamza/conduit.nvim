@@ -30,7 +30,7 @@ local KILL_GRACE_MS = 2000
 ---@field exitCode? integer
 ---@field signal? string
 
----@class conduit.Terminal
+---@class conduit.Terminal: conduit.RecordTerminal
 ---@field id string
 ---@field session_id? string
 ---@field command? string The command line, for display

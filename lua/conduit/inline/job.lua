@@ -17,6 +17,7 @@ local M = {}
 local ns = vim.api.nvim_create_namespace("conduit.inline")
 
 ---@class conduit.InlineJob: conduit.SessionHandler
+---@field cwd string Where the request was made (the session's working directory)
 ---@field agent conduit.Agent
 ---@field buf integer
 ---@field win integer Window the request was made from
@@ -261,17 +262,17 @@ function Job:on_agent_exit(code)
     self:_on_turn_done(("agent exited (code %d)"):format(code))
 end
 
----Send `text` (with mention blocks resolved from `request`) as a turn.
----@param text string Full prompt text
+---Send `full` (with mention blocks resolved from `request`) as a turn.
+---@param full string Full prompt text
 ---@param request string What the user typed, for mentions and history
 ---@param extra? table[] Content blocks to send after the mentions
-function Job:_send_turn(text, request, extra)
+function Job:_send_turn(full, request, extra)
     self.busy = true
     self.text = ""
     M.running[self] = true
     table.insert(self.history, { role = "user", text = request })
     local blocks = mentions.prompt_blocks(request, self.agent, { buf = self.buf })
-    blocks[1] = { type = "text", text = text }
+    blocks[1] = { type = "text", text = full }
     vim.list_extend(blocks, extra or {})
     self.agent:send_prompt(assert(self.session_id), blocks, function(err, result)
         if not err and result and result.stopReason == "cancelled" then

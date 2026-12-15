@@ -42,8 +42,9 @@ function M.range(row, target, col)
     return { start = { line = row, character = target.start }, ["end"] = { line = row, character = col } }
 end
 
----An `@` completion as an LSP CompletionItem. Directories carry a command, so
----the menu opens again inside them.
+---An `@` completion as an LSP CompletionItem. Files and specials get a trailing
+---space, so the cursor leaves the mention and it shows as a chip at once.
+---Directories carry a command instead, so the menu opens again inside them.
 ---@param item conduit.MentionItem
 ---@param index integer Position in conduit's ranking, kept among equally good fuzzy matches
 ---@param range table lsp.Range
@@ -57,7 +58,7 @@ function M.mention_item(item, index, range)
         labelDetails = item.detail and { description = item.detail } or nil,
         filterText = item.word,
         sortText = ("%04d"):format(index),
-        textEdit = { newText = item.word, range = range },
+        textEdit = { newText = dir and item.word or item.word .. " ", range = range },
         command = dir and { title = "complete inside", command = "conduit.complete" } or nil,
         data = { kind = item.kind, word = item.word, path = item.path },
     }
@@ -114,7 +115,10 @@ function M.pick_engine(configured, loaded)
             end
             return "lsp", "builtin"
         end
-        return configured
+        if configured == "coc" or configured == "native" then
+            return configured
+        end
+        return false
     end
     if loaded.coc then
         return "coc"

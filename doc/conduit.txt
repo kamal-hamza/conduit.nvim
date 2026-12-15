@@ -38,6 +38,8 @@ See https://agentclientprotocol.com for the protocol.
     },
     ui = {
       icons = true,             -- true, false (ASCII) or "nerd"
+      file_icons = "auto",      -- |conduit-chips|
+      chips = true,
       spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
       inline = { width = { min = 40, max = 84 } },
       modal = { width = { min = 40, max = 80 }, height = { min = 6, max = 20 },
@@ -290,6 +292,40 @@ Mentions that don't match anything are left as plain text. Agents without
 embedded-context support get resource links for files. Images over 5 MB, or
 mentioned to an agent without image support, are sent as links with a warning.
 
+                                                              *conduit-chips*
+A complete mention shows as a chip: an icon and a short name (the file name,
+with parent directories when two clash; a special's name and a summary, such
+as `diagnostics · 3`). Accepting a file or special from the menu adds a space
+after it, which completes it; a mention still being typed stays text. The
+buffer keeps the full `@path`, which is what's sent, undone and yanked. The
+cursor skips over a chip's hidden text, and <BS> right after a chip (<Del>
+right before one) deletes it whole. Chips of specials that would send nothing
+(no selection, a closed buffer) are drawn with `ConduitMentionChipEmpty`.
+`ui.chips = false` leaves mentions as text. The prompt uses 'conceallevel' 2
+for chips, so markdown's own conceals (the backticks of `code`) hide too.
+
+`ui.file_icons` says where icons come from:
+
+  "auto"          nvim-web-devicons or mini.icons, if one is loaded (conduit
+                  never loads them itself). Plugins that replace devicons'
+                  icons, and mini.icons' devicons mock, work through these.
+  "devicons"      nvim-web-devicons, loaded if needed (e.g. by lazy.nvim)
+  "mini"          mini.icons, loaded if needed
+  false           only conduit's own glyphs
+  function(name, kind)
+                  return an icon and an optional highlight group; {name} is
+                  a path or a special's name, {kind} "file", "dir", "image"
+                  or "special"
+
+Directories and specials, and files without an icon plugin, use conduit's
+glyphs: Nerd Font ones with an icon plugin or `ui.icons = "nerd"`, none with
+`ui.icons = true` or false. `:checkhealth conduit` shows where icons come from.
+
+A chip takes its colour from the theme: its accent group's colour on a tint
+of it over the prompt's background (rebuilt after |:colorscheme|). An accent
+group with a background of its own is drawn with that background instead.
+Without a background to tint, chips are underlined.
+
                                                          *conduit-completion*
 `@` and `/` completion goes through the completion engine you already use, so
 it keeps your look and keys:
@@ -332,6 +368,8 @@ built-in.
   HelpFloat     title, entries, query?         (returns lines)
   Picker        model                          (returns lines)
   PromptTitle   agent?, mode?, model?, effort?  (the prompt's header row)
+  MentionChip   label, hl, icon, icon_hl?, kind, name, empty?
+                                               (an @ mention in a prompt)
   HistoryLine   entry, now, cursor?
 
                                                          *conduit-highlights*
@@ -363,6 +401,12 @@ Highlight groups, all defined with `default` links:
   ConduitHistoryAnswer  DiagnosticInfo  Answers in the history list
   ConduitHistoryEdit    DiagnosticWarn  Edits in the history list
   ConduitHistoryChange  DiagnosticHint  Agent changes in the history list
+  ConduitMentionChip    Special         Mention chips' accent (|conduit-chips|)
+  ConduitMentionChipDir Directory       Directory chips' accent
+  ConduitMentionChipSpecial
+                        ConduitMentionChip  Special mentions' accent
+  ConduitMentionChipEmpty
+                        Comment         Specials that would send nothing
 
 ==============================================================================
 5. LUA API                                                       *conduit-api*

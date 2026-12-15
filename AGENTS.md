@@ -74,13 +74,13 @@ lua/conduit/
                         payloads, session messages, display terminals, JSON-RPC framing
   policy/               [pure] Sandbox decisions (paths, commands, terminals, tool calls,
                         modes, session _meta) against a conduit.PolicyCtx
-  input/                [pure] Prompt text: @ mention tokens, / commands, ?/! prefix, ranking,
+  input/                [pure] Prompt text: @ mention tokens and spans, / commands, ?/! prefix, ranking,
                         completion items (LSP form) and picking the engine
   prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
   record/               [pure] History entries: merging, building, labels, markdown, scopes,
                         quickfix items
   model/                [pure] Headless models (picker, help, history list), spans, window
-                        sizes, colour blending
+                        sizes, colour blending, mention chips (labels, colours, icon plugin)
   rpc.lua               JSON-RPC transport over vim.system stdio
   agent/                ACP client, one conduit.Agent class split by topic:
     class.lua           The class table and types the other files add methods to
@@ -133,6 +133,9 @@ lua/conduit/
   ui/history_float.lua  :Conduit history list view
   ui/prompt.lua         Prompt float: title, modes (<C-t>, ?/!), @ and / completion; next to
                         the lines, or centred in the window as a modal (`:Conduit`)
+  ui/chips.lua          @ mentions in prompts drawn as chips: conceal extmarks with inline
+                        virtual text over the full text, cursor guard, <BS> deletes whole
+  ui/icons.lua          Mention icons from nvim-web-devicons, mini.icons or `ui.file_icons`
   ui/backdrop.lua       Darkened layer over the editor, under the modal prompt
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
@@ -283,6 +286,12 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   is then undone on the current text to rebuild the baseline.
 - **Tool titles can contain newlines** (multi-line shell commands). Anything
   written with `nvim_buf_set_lines` or virtual text must be split or trimmed first.
+- **Mention chips are display only.** The prompt buffer keeps the full
+  `@path`; chips are extmarks (`conceal = ""` + inline `virt_text`), so
+  sending, undo and completion never see them. 'conceallevel' 1 leaves a blank
+  cell per chip, so prompts use 2. A chip's span is exactly what
+  `parse_mentions` sends (`input.mention_spans` shares its rules). Extmarks
+  don't follow edits inside them, so `refresh` rebuilds every chip.
 - **Answers must never take focus on their own.** The sidebar opens with
   `nvim_open_win(buf, false, { split = ... })`; only `:Conduit answer` (and the
   history list's `<CR>`) focuses it. Focus changes inside `nvim_buf_call` are
