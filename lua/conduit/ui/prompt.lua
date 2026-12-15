@@ -2,7 +2,7 @@
 --- vim.ui.input for inline requests.
 local acp = require("conduit.acp")
 local backdrop = require("conduit.ui.backdrop")
-local completion = require("conduit.mentions.completion")
+local completion = require("conduit.completion")
 local component = require("conduit.ui.component")
 local config = require("conduit.config")
 local hl = require("conduit.ui.hl")
@@ -34,20 +34,10 @@ local MAX_HEIGHT = 8
 ---are shown in the title)
 ---@field on_submit fun(text: string, mode?: conduit.InlineMode)
 
----Accept the open completion item, if any.
----@return boolean accepted
-local function accept_completion()
-    local ok, cmp = pcall(require, "blink.cmp")
-    if ok and package.loaded["blink.cmp"] and cmp.is_menu_visible() then
-        cmp.accept()
-        return true
-    end
-    if vim.fn.pumvisible() == 1 then
-        vim.api.nvim_feedkeys(vim.keycode("<C-y>"), "n", false)
-        return true
-    end
-    return false
-end
+-- Just under the default for floats (50), over the backdrop (45): completion
+-- menus and their docs open over the prompt even when they use the default,
+-- as coc.nvim's does.
+M.ZINDEX = 48
 
 ---A leading `?` forces ask mode and `!` forces edit mode.
 M.parse_prefix = input.parse_prefix
@@ -99,7 +89,7 @@ function M.open(opts)
     vim.bo[buf].filetype = "conduit_input"
     vim.diagnostic.enable(false, { bufnr = buf })
     pcall(vim.treesitter.start, buf, "markdown")
-    completion.attach_completion(buf, { commands = opts.commands })
+    completion.attach(buf, { commands = opts.commands })
 
     local mode = opts.mode
     -- The border and title blend into what's around the prompt (see `hl.prompt_border`).
@@ -165,6 +155,7 @@ function M.open(opts)
         height = height_limits() + (bar and 1 or 0),
         style = "minimal",
         border = hl.border(),
+        zindex = M.ZINDEX,
     })
     local shade = opts.modal and backdrop.open() or nil
     local win = vim.api.nvim_open_win(buf, true, win_opts)
@@ -262,7 +253,7 @@ function M.open(opts)
         vim.keymap.set(modes_, lhs, fn, { buffer = buf, nowait = true, desc = "conduit: " .. desc })
     end
     map({ "i", "n" }, "<CR>", function()
-        if not accept_completion() then
+        if not completion.accept() then
             submit()
         end
     end, "send")

@@ -2,6 +2,7 @@
 --- mode prefix, and ranking completions for them. Pure: the mentions and
 --- commands modules resolve and attach things, this only reads text.
 local commands = require("conduit.input.commands")
+local complete = require("conduit.input.complete")
 local mentions = require("conduit.input.mentions")
 local rank = require("conduit.input.rank")
 
@@ -21,4 +22,12 @@ return {
     matching_commands = commands.matching_commands,
     parent_dirs = rank.parent_dirs,
     completion_items = rank.completion_items,
+    COMPLETION_KINDS = complete.KINDS,
+    TRIGGER_CHARACTERS = complete.TRIGGER_CHARACTERS,
+    completion_target = complete.target,
+    completion_range = complete.range,
+    mention_completion = complete.mention_item,
+    command_completion = complete.command_item,
+    file_preview = complete.file_preview,
+    pick_engine = complete.pick_engine,
 }

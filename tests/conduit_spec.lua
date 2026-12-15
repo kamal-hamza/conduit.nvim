@@ -599,41 +599,29 @@ test("mentions: special context (@buffer, @selection, @diagnostics, @quickfix)",
     vim.cmd("bwipeout!")
 end)
 
-test("blink: source returns ranked items with a text edit after @", function()
-    local source = require("conduit.blink").new()
-    ---@type { is_incomplete_forward: boolean, items: table[] }?
-    local got
-    source:get_completions({ cursor = { 1, 14 }, line = "check @lua/cond please" }, function(res)
-        got = res
-    end)
-    got = assert(got)
-    assert(got.is_incomplete_forward)
-    local first = assert(got.items[1])
+test("completion: items after @ are LSP items with a text edit, resolved with a preview", function()
+    local completion = require("conduit.completion")
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "check @lua/cond please", "email me@x" })
+    local items, incomplete = completion.items(buf, 0, 14)
+    assert(incomplete)
+    local first = assert(items[1])
     assert(first.label == "lua/conduit/", vim.inspect(first))
     assert(first.kind == 19 and first.textEdit.newText == "lua/conduit/")
+    assert(first.command and first.command.command == "conduit.complete", "directories open the menu again")
     local range = first.textEdit.range
     assert(range.start.character == 7 and range["end"].character == 14, vim.inspect(range))
 
-    ---@type table?
-    local resolved
     local file ---@type table?
-    for _, item in ipairs(got.items) do
+    for _, item in ipairs(items) do
         if item.label == "lua/conduit/init.lua" then
             file = item
         end
     end
-    source:resolve(assert(file), function(r)
-        resolved = r
-    end)
-    resolved = assert(resolved)
+    local resolved = completion.resolve(assert(file))
     assert(resolved.documentation.value:find("```lua", 1, true), vim.inspect(resolved.documentation))
-
-    ---@type { items: table[] }?
-    local inside_word
-    source:get_completions({ cursor = { 1, 9 }, line = "email me@x" }, function(res)
-        inside_word = res
-    end)
-    assert(#assert(inside_word).items == 0, "no completion inside words")
+    assert(#completion.items(buf, 1, 10) == 0, "no completion inside words")
+    vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 test("inline: permission prompts include what the agent wants to run", function()
@@ -2289,7 +2277,7 @@ test("commands: typing / at the start of the prompt completes agent commands", f
     assert(after_args == nil, "hint hides once arguments are typed")
 end)
 
-test("blink: / completes agent commands with their input hint", function()
+test("completion: / completes agent commands with their input hint", function()
     local s = session_with_commands()
     local buf = require("conduit.ui.prompt").open({
         commands = function()
@@ -2298,24 +2286,227 @@ test("blink: / completes agent commands with their input hint", function()
         on_submit = function() end,
     })
     vim.cmd.stopinsert()
-    local source = require("conduit.blink").new()
-    assert(vim.tbl_contains(source:get_trigger_characters(), "/"))
-    ---@type { is_incomplete_forward: boolean, items: table[] }?
-    local got
-    source:get_completions({ cursor = { 1, 3 }, line = "/re", bufnr = buf }, function(res)
-        got = res
-    end)
-    ---@type { items: table[] }?
-    local later
-    source:get_completions({ cursor = { 2, 3 }, line = "/re", bufnr = buf }, function(res)
-        later = res
-    end)
+    local completion = require("conduit.completion")
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "/re", "/re" })
+    local items = completion.items(buf, 0, 3)
+    local later = completion.items(buf, 1, 3)
     vim.api.nvim_win_close(0, true)
-    got = assert(got)
-    local first = assert(got.items[1])
+    local first = assert(items[1])
     assert(first.label == "/review" and first.labelDetails.description == "optional focus", vim.inspect(first))
     assert(first.textEdit.newText == "review ", "commands with input get a trailing space")
-    assert(#assert(later).items == 0, "commands only complete on the first line")
+    assert(first.documentation.value:find("**/review**", 1, true), vim.inspect(first.documentation))
+    assert(#later == 0, "commands only complete on the first line")
+end)
+
+-- A language server that offers nothing, like a spell checker attached to every buffer.
+local function idle_server()
+    return {
+        request = function(method, _, callback)
+            vim.schedule(function()
+                callback(nil, method == "initialize" and { capabilities = {} } or nil)
+            end)
+            return true, 1
+        end,
+        notify = function()
+            return true
+        end,
+        is_closing = function()
+            return false
+        end,
+        terminate = function() end,
+    }
+end
+
+---The conduit language server's client on `buf`, once attached.
+local function conduit_client(buf)
+    local client
+    wait_for(function()
+        client = vim.lsp.get_clients({ bufnr = buf, name = "conduit" })[1]
+        return client ~= nil
+    end, "conduit language server attached")
+    return client
+end
+
+local function stop_conduit_server()
+    for _, client in ipairs(vim.lsp.get_clients({ name = "conduit" })) do
+        client:stop()
+        wait_for(function()
+            return client:is_stopped()
+        end, "conduit language server stopped")
+    end
+end
+
+test("completion: conduit's language server answers engines that read LSP, alone", function()
+    local cfg = require("conduit.config").options.completion
+    cfg.engine = "lsp"
+    local buf, win = require("conduit.ui.prompt").open({ on_submit = function() end })
+    -- Attached and initialized before insert mode starts: cmp-nvim-lsp only looks on InsertEnter.
+    local now = vim.lsp.get_clients({ bufnr = buf, name = "conduit" })[1]
+    assert(now and now.initialized, "attached at once")
+    -- Under the default float level, so engines' menus (coc's uses the default) draw over it.
+    assert(vim.api.nvim_win_get_config(win).zindex < 50)
+    vim.cmd.stopinsert()
+    local client = conduit_client(buf)
+    assert(vim.api.nvim_buf_get_name(buf) == "conduit://prompt/" .. buf, vim.api.nvim_buf_get_name(buf))
+    assert(client.offset_encoding == "utf-8")
+
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hi @lua/cond" })
+    local res = vim.lsp.buf_request_sync(buf, "textDocument/completion", {
+        textDocument = { uri = vim.uri_from_bufnr(buf) },
+        position = { line = 0, character = 12 },
+    }, 2000)
+    local result = assert(res and res[client.id] and res[client.id].result, vim.inspect(res))
+    assert(result.isIncomplete and result.items[1].label == "lua/conduit/", vim.inspect(result.items[1]))
+    local resolved = client:request_sync("completionItem/resolve", result.items[1], 2000, buf)
+    assert(resolved and resolved.result.documentation, vim.inspect(resolved))
+
+    -- Other servers are detached from the prompt.
+    local detached = false
+    vim.api.nvim_create_autocmd("LspDetach", {
+        buffer = buf,
+        callback = function(ev)
+            local c = vim.lsp.get_client_by_id(ev.data.client_id)
+            detached = detached or (c and c.name == "spell") or false
+        end,
+    })
+    local other = assert(vim.lsp.start({ name = "spell", cmd = idle_server }, { bufnr = buf }))
+    wait_for(function()
+        return detached
+    end, "other server detached")
+    assert(vim.lsp.buf_is_attached(buf, client.id))
+
+    vim.api.nvim_win_close(win, true)
+    vim.lsp.get_client_by_id(other):stop(true)
+    stop_conduit_server()
+    cfg.engine = "auto"
+end)
+
+test("completion: with blink.cmp, <CR> accepts its item and its other sources stay out", function()
+    local state = { visible = false, accepted = 0, shown = 0 }
+    local blink_cfg = { sources = { per_filetype = {} } }
+    package.loaded["blink.cmp"] = {
+        is_menu_visible = function()
+            return state.visible
+        end,
+        accept = function()
+            state.accepted = state.accepted + 1
+        end,
+        show = function()
+            state.shown = state.shown + 1
+        end,
+    }
+    package.loaded["blink.cmp.config"] = blink_cfg
+    local engines = require("conduit.completion.engines")
+    local engine, via = engines.current()
+    assert(engine == "lsp" and via == "blink", vim.inspect({ engine, via }))
+    assert(engines.describe():find("blink.cmp", 1, true), engines.describe())
+
+    local got
+    local buf, win = require("conduit.ui.prompt").open({
+        on_submit = function(text)
+            got = text
+        end,
+    })
+    vim.cmd.stopinsert()
+    conduit_client(buf)
+    assert(vim.deep_equal(blink_cfg.sources.per_filetype.conduit_input, { "lsp" }))
+    assert(vim.b[buf].completion == nil, "blink stays on in the prompt")
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hi" })
+    local enter = vim.fn.maparg("<CR>", "n", false, true).callback
+    state.visible = true
+    vim.api.nvim_buf_call(buf, enter)
+    assert(state.accepted == 1 and got == nil, "an open menu takes <CR>")
+    state.visible = false
+    vim.api.nvim_buf_call(buf, enter)
+    wait_for(function()
+        return got == "hi"
+    end, "submit")
+    assert(not vim.api.nvim_win_is_valid(win))
+
+    -- Settings the user made for the prompt filetype are kept.
+    blink_cfg.sources.per_filetype.conduit_input = { "lsp", "buffer" }
+    engines.consumers.blink.exclusive(0)
+    assert(#blink_cfg.sources.per_filetype.conduit_input == 2)
+    package.loaded["blink.cmp"] = nil
+    package.loaded["blink.cmp.config"] = nil
+    stop_conduit_server()
+end)
+
+test("completion: nvim-cmp without cmp-nvim-lsp gets conduit's own source", function()
+    local registered, filetypes = {}, {}
+    package.loaded["cmp"] = {
+        register_source = function(name, source)
+            registered[name] = source
+        end,
+        setup = {
+            filetype = function(ft, c)
+                filetypes[ft] = c
+            end,
+        },
+        visible = function()
+            return false
+        end,
+        confirm = function() end,
+        complete = function() end,
+    }
+    package.loaded["cmp.config"] = { filetypes = {}, global = { sources = { { name = "buffer" } } } }
+    local buf, win = require("conduit.ui.prompt").open({ on_submit = function() end })
+    vim.cmd.stopinsert()
+    local source = assert(registered.conduit, "source registered")
+    assert(vim.deep_equal(filetypes.conduit_input, { sources = { { name = "conduit" } } }), vim.inspect(filetypes))
+    assert(#vim.lsp.get_clients({ bufnr = buf, name = "conduit" }) == 0, "no server needed")
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "@lua/cond" })
+    local got
+    source:complete({ context = { bufnr = buf, cursor = { row = 1, col = 10 } } }, function(res)
+        got = res
+    end)
+    assert(got and got.items[1].label == "lua/conduit/", vim.inspect(got and got.items[1]))
+    assert(source:get_position_encoding_kind() == "utf-8")
+    vim.api.nvim_win_close(win, true)
+    package.loaded["cmp"] = nil
+    package.loaded["cmp.config"] = nil
+end)
+
+test("completion: coc.nvim source completes from just after @", function()
+    local coc = require("conduit.completion.coc")
+    local init = vim.fn["coc#source#conduit#init"]()
+    assert(vim.deep_equal(init.filetypes, { "conduit_input" }), vim.inspect(init))
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hi @lua/cond" })
+    local opt = { bufnr = buf, line = "hi @lua/cond", linenr = 1, colnr = 13 }
+    assert(vim.fn["coc#source#conduit#get_startcol"](opt) == 4)
+    local items = coc.complete(opt)
+    assert(items[1].word == "lua/conduit/" and items[1].kind == "dir", vim.inspect(items[1]))
+    assert(coc.startcol({ line = "no mention", linenr = 1, colnr = 5 }) == -1)
+    -- Accepting a directory opens the menu again inside it.
+    local engines = require("conduit.completion.engines")
+    local orig_show, shown = engines.show, 0
+    engines.show = function()
+        shown = shown + 1
+    end
+    vim.fn["coc#source#conduit#on_complete"]({ word = "lua/", user_data = "dir" })
+    coc.on_complete({ word = "a.lua", user_data = "file" })
+    wait_for(function()
+        return shown == 1
+    end, "menu shown again")
+    engines.show = orig_show
+
+    -- The prompt asks coc to attach although it's a `nofile` buffer.
+    local cfg = require("conduit.config").options.completion
+    cfg.engine = "coc"
+    local pbuf, pwin = require("conduit.ui.prompt").open({ on_submit = function() end })
+    vim.cmd.stopinsert()
+    assert(vim.b[pbuf].coc_force_attach == 1 and vim.b[pbuf].coc_disabled_sources ~= nil)
+    vim.api.nvim_win_close(pwin, true)
+    cfg.engine = "auto"
+
+    -- Without coc running, the sources it ships with are disabled.
+    coc.exclusive(buf)
+    assert(vim.deep_equal(vim.b[buf].coc_disabled_sources, { "around", "buffer", "file" }))
+    vim.b[buf].coc_disabled_sources = {}
+    coc.exclusive(buf)
+    assert(#vim.b[buf].coc_disabled_sources == 0, "the user's choice is kept")
+    vim.api.nvim_buf_delete(buf, { force = true })
 end)
 
 test("commands: inline commands are sent unwrapped with the selection, as an answer", function()

@@ -54,3 +54,30 @@ test("input: completion items rank prefixes, then names, dirs and buffers first"
     assert(items[1].word == "main.lua" and items[1].kind == "buffer" and items[2].word == "lua/main.lua")
     assert(input.completion_items("im", src)[1].detail == "image")
 end)
+
+test("input: completion targets, LSP items and engines", function()
+    local t = assert(input.completion_target("hi @lua/co", 0))
+    assert(t.kind == "mention" and t.start == 4 and t.query == "lua/co", vim.inspect(t))
+    local c = assert(input.completion_target("/rev", 0))
+    assert(c.kind == "command" and c.start == 1 and c.query == "rev")
+    assert(input.completion_target("/rev", 1) == nil and input.completion_target("a@b", 0) == nil)
+
+    local range = input.completion_range(0, t, 10)
+    local dir = input.mention_completion({ word = "lua/", kind = "dir", path = "/p/lua/" }, 1, range)
+    assert(dir.kind == 19 and dir.textEdit.newText == "lua/" and dir.command, vim.inspect(dir))
+    local file = input.mention_completion({ word = "a.lua", kind = "buffer", detail = "open buffer" }, 2, range)
+    assert(file.kind == 17 and file.sortText == "0002" and not file.command, vim.inspect(file))
+    local cmd = input.command_completion({ name = "review", input = { hint = "what" } }, 1, range)
+    assert(cmd.label == "/review" and cmd.textEdit.newText == "review ", vim.inspect(cmd))
+
+    assert(input.file_preview("a\nb\nc", "lua", 2) == "```lua\na\nb\n```")
+    assert(input.file_preview("bin\0ary", "", 2) == nil)
+
+    local none = {}
+    assert(input.pick_engine("auto", none) == "native")
+    assert(input.pick_engine("auto", { coc = true, blink = true }) == "coc")
+    assert(select(2, input.pick_engine("auto", { cmp = true })) == "cmp")
+    assert(select(2, input.pick_engine("lsp", none)) == "builtin")
+    assert(input.pick_engine(false, { blink = true }) == false)
+    assert(input.pick_engine("native", { blink = true }) == "native")
+end)

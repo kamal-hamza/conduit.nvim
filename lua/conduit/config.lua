@@ -19,6 +19,11 @@ M.version = "0.2.0"
 ---@field enabled boolean Offer to run the agent's commands (ACP `terminal` capability)
 ---@field output_limit integer Most bytes of output kept per command
 
+---@class conduit.CompletionConfig
+---@field engine "auto"|"lsp"|"coc"|"native"|false
+---@field exclusive boolean
+---@field accept? fun(): boolean
+
 ---@class conduit.UiConfig
 ---@field icons boolean|"nerd"
 ---@field spinner string[]
@@ -65,7 +70,8 @@ M.version = "0.2.0"
 ---@field inline conduit.InlineConfig
 ---@field history conduit.HistoryConfig
 ---@field mcp_servers conduit.McpServers
----@field mentions { completion: "auto"|"blink"|"native" }
+---@field completion conduit.CompletionConfig
+---@field mentions? { completion?: string } Deprecated: `completion.engine`
 ---@field terminal conduit.TerminalConfig
 ---@field sandbox conduit.SandboxConfig
 ---@field log_level integer
@@ -118,9 +124,19 @@ M.defaults = {
     history = { enabled = true, max_entries = 1000 },
     -- MCP servers for every session, by name; the agent runs them, not conduit (see :h conduit-mcp).
     mcp_servers = {},
-    mentions = {
-        -- `@` completion: "auto" uses blink.cmp when it's loaded, else the native popup.
-        completion = "auto",
+    -- `@` mention and `/` command completion in prompts, through your own completion engine.
+    completion = {
+        -- "auto": coc.nvim if it's loaded, else blink.cmp, nvim-cmp or mini.completion
+        -- (through conduit's in-process language server), else conduit's own popup.
+        -- Or "lsp" (e.g. for vim.lsp.completion), "coc", "native", or false for none.
+        engine = "auto",
+        -- Only conduit's items in the prompt: the engine's buffer words, paths and
+        -- snippets, and other language servers, stay out of it. Settings you made
+        -- for the `conduit_input` filetype yourself are kept.
+        exclusive = true,
+        -- fun(): boolean, for <CR> with an engine conduit doesn't know: accept the
+        -- open item and return true, or return false to send the prompt.
+        accept = nil,
     },
     terminal = {
         -- Let agents run commands through Neovim (ACP terminals), under `sandbox`.

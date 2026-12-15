@@ -49,7 +49,7 @@ See https://agentclientprotocol.com for the protocol.
     inline = { agent = nil, preload = true, options = {}, mcp_servers = false },
     history = { enabled = true, max_entries = 1000 },
     mcp_servers = {},
-    mentions = { completion = "auto" },
+    completion = { engine = "auto", exclusive = true, accept = nil },
     terminal = { enabled = true, output_limit = 1024 * 1024 },
     sandbox = {
       enabled = true,
@@ -289,8 +289,33 @@ Type `@` in the prompt to attach context:
 Mentions that don't match anything are left as plain text. Agents without
 embedded-context support get resource links for files. Images over 5 MB, or
 mentioned to an agent without image support, are sent as links with a warning.
-Completion uses blink.cmp when it is loaded (a `conduit` source is registered
-for the `conduit_input` filetype automatically), otherwise the native popup.
+
+                                                         *conduit-completion*
+`@` and `/` completion goes through the completion engine you already use, so
+it keeps your look and keys:
+
+  blink.cmp, nvim-cmp (with cmp-nvim-lsp), mini.completion, vim.lsp.completion
+                  a language server inside Neovim, named `conduit`, attached
+                  to the prompt only
+  nvim-cmp without cmp-nvim-lsp
+                  a `conduit` cmp source
+  coc.nvim        a `conduit` coc source
+  none            conduit's own popup
+
+`completion.engine` picks one: "auto" (the default: coc.nvim if it's loaded,
+else blink.cmp, nvim-cmp or mini.completion through the language server, else
+the popup), "lsp" (e.g. for |vim.lsp.completion| without a plugin), "coc",
+"native", or false for none.
+
+With `completion.exclusive` (the default) the prompt shows only conduit's
+items: the engine's other sources (buffer words, paths, snippets) and other
+language servers stay out of it. Settings you made for the `conduit_input`
+filetype yourself are kept.
+
+<CR> accepts the selected item while the menu is open, and sends the prompt
+otherwise. For an engine conduit doesn't know, set `completion.accept` to a
+function that accepts the open item and returns true, or returns false.
+`:checkhealth conduit` shows the engine in use.
 
                                                      *conduit-slash-commands*
 Agents advertise their own commands (`/review`, `/compact`, ...). Type `/` at
