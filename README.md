@@ -213,8 +213,15 @@ get past a pattern. OS isolation is the boundary. `:Conduit sandbox` and
 ### `@` mentions
 
 Type `@` in the prompt to attach context. A completion menu fuzzy-matches
-project paths (git-tracked and untracked files, respecting `.gitignore`), then
-directories and open buffers.
+project paths, then directories and open buffers. The file list comes from
+`completion.files.source`: by default git (tracked and untracked files,
+respecting `.gitignore`) in a repository, else `fd`, else `rg --files`, else a
+directory walk (depth 6, skipping dot-directories and `node_modules`). Set it
+to `"git"`, `"fd"`, `"rg"` or `"walk"`, to a command that prints paths
+(`{ "fd", "--type", "f", "--no-ignore" }`), or to a function of the project
+root that returns paths. Prompts start listing as they open; lists are cached
+per directory (`cache`, ms), a source that fails or takes longer than `timeout`
+ms falls back to the walk, and at most `max` files are kept.
 
 | Mention | Sends |
 | --- | --- |
@@ -329,6 +336,12 @@ require("conduit").setup({
     engine = "auto",       -- "auto" | "lsp" | "coc" | "native" | false
     exclusive = true,      -- only conduit's items in the prompt
     accept = nil,          -- fun(): boolean, <CR> for an engine conduit doesn't know
+    files = {              -- the @ file list (see "@ mentions")
+      source = "auto",     -- "auto" | "git" | "fd" | "rg" | "walk" | { argv } | function(root)
+      timeout = 2000,      -- ms, then the directory walk
+      cache = 10000,       -- ms a list stays fresh; 0 lists on every @
+      max = 5000,
+    },
   },
   terminal = {
     enabled = true,                -- let agents run commands through Neovim (ACP terminals)
