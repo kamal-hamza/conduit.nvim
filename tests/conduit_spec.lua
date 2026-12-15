@@ -548,6 +548,120 @@ test("mentions: fuzzy candidates include files and directories", function()
     assert(ranked[1] == "sub/", "path-prefix directories rank first: " .. vim.inspect(ranked))
 end)
 
+---Run `fn` with `completion.files` changed, then restore it and forget the lists.
+---@param changes table
+---@param fn fun(files: table)
+local function with_file_source(changes, fn)
+    local cfg = require("conduit.config").options.completion
+    local saved = cfg.files
+    cfg.files = vim.tbl_extend("force", vim.deepcopy(saved), changes)
+    local files = require("conduit.mentions.files")
+    files.clear()
+    local ok, err = pcall(fn, files)
+    cfg.files = saved
+    files.clear()
+    assert(ok, err)
+end
+
+test("mentions: the @ file list comes from a command, run in the root", function()
+    local root = vim.fn.tempname()
+    vim.fn.mkdir(root, "p")
+    with_file_source(
+        { source = { "sh", "-c", "printf './a.lua\\nsub/b.lua\\nsub/b.lua\\n'; pwd > where" } },
+        function(files)
+            local list, dirs = files.get(root)
+            assert(vim.deep_equal(list, { "a.lua", "sub/b.lua" }), vim.inspect(list))
+            assert(vim.deep_equal(dirs, { "sub/" }), vim.inspect(dirs))
+            assert(vim.fn.resolve(vim.fn.readfile(root .. "/where")[1]) == vim.fn.resolve(root))
+            local words = vim.tbl_map(function(i)
+                return i.word
+            end, require("conduit.mentions.completion").completion_items("sbb", root))
+            assert(vim.tbl_contains(words, "sub/b.lua"), vim.inspect(words))
+        end
+    )
+    with_file_source({ source = { "sh", "-c", "printf 'a\\nb\\nc\\n'" }, max = 2 }, function(files)
+        assert(#files.get(root) == 2, "at most `max`")
+    end)
+end)
+
+test("mentions: the @ file list comes from a function, cached per root", function()
+    local calls = {} ---@type string[]
+    local source = function(root)
+        calls[#calls + 1] = root
+        return { root .. "/" .. vim.fs.basename(root) .. ".lua", "rel.lua" }
+    end
+    local one, two = vim.fn.tempname(), vim.fn.tempname()
+    with_file_source({ source = source }, function(files)
+        assert(vim.deep_equal(files.get(one), { vim.fs.basename(one) .. ".lua", "rel.lua" }))
+        assert(files.get(two)[1] == vim.fs.basename(two) .. ".lua", "each root has its own list")
+        files.get(one)
+        assert(#calls == 2, "a fresh list is reused: " .. vim.inspect(calls))
+    end)
+    calls = {}
+    with_file_source({ source = source, cache = 0 }, function(files)
+        files.get(one)
+        files.get(one)
+        assert(#calls == 2, "cache = 0 lists every time")
+    end)
+end)
+
+test("mentions: a failing or slow @ file source falls back to the walk", function()
+    local root = fixture()
+    local options = require("conduit.config").options
+    local level = options.log_level
+    options.log_level = vim.log.levels.WARN
+    local notify = vim.notify
+    local warnings = {} ---@type string[]
+    vim.notify = function(msg)
+        warnings[#warnings + 1] = msg
+    end
+    local ok, err = pcall(function()
+        with_file_source({
+            source = function()
+                error("boom")
+            end,
+        }, function(files)
+            assert(vim.tbl_contains(files.get(root), "sub/b.lua"))
+        end)
+        with_file_source({
+            source = function()
+                return "not a list"
+            end,
+        }, function(files)
+            assert(vim.tbl_contains(files.get(root), "a.lua"))
+        end)
+        with_file_source({ source = { "sleep", "5" }, timeout = 100 }, function(files)
+            local start = vim.uv.now()
+            local list = files.get(root)
+            assert(vim.uv.now() - start < 1000, "waited for the slow command")
+            assert(vim.tbl_contains(list, "a.lua"), vim.inspect(list))
+        end)
+        with_file_source({ source = { "conduit-no-such-command" } }, function(files)
+            assert(vim.tbl_contains(files.get(root), "a.lua"))
+        end)
+    end)
+    vim.notify = notify
+    options.log_level = level
+    assert(ok, err)
+    local all = table.concat(warnings, "\n")
+    assert(all:find("boom", 1, true) and all:find("100 ms", 1, true) and all:find("isn't on PATH", 1, true), all)
+end)
+
+test("mentions: opening a prompt starts listing files", function()
+    local calls = 0
+    with_file_source({
+        source = function()
+            calls = calls + 1
+            return { "x.lua" }
+        end,
+    }, function()
+        local _, win = require("conduit.ui.prompt").open({ on_submit = function() end })
+        vim.cmd.stopinsert()
+        vim.api.nvim_win_close(win, true)
+        assert(calls == 1, "listed when the prompt opened")
+    end)
+end)
+
 test("prompt: floating input submits its text and closes", function()
     local got
     local buf, win = require("conduit.ui.prompt").open({

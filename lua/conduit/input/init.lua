@@ -3,6 +3,7 @@
 --- commands modules resolve and attach things, this only reads text.
 local commands = require("conduit.input.commands")
 local complete = require("conduit.input.complete")
+local files = require("conduit.input.files")
 local mentions = require("conduit.input.mentions")
 local rank = require("conduit.input.rank")
 
@@ -31,4 +32,7 @@ return {
     command_completion = complete.command_item,
     file_preview = complete.file_preview,
     pick_engine = complete.pick_engine,
+    file_source = files.file_source,
+    file_list = files.file_list,
+    describe_file_source = files.describe,
 }

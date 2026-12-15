@@ -52,7 +52,9 @@ See https://agentclientprotocol.com for the protocol.
     inline = { agent = nil, preload = true, options = {}, mcp_servers = false },
     history = { enabled = true, max_entries = 1000 },
     mcp_servers = {},
-    completion = { engine = "auto", exclusive = true, accept = nil },
+    completion = { engine = "auto", exclusive = true, accept = nil,
+                   files = { source = "auto", timeout = 2000, cache = 10000,
+                             max = 5000 } },  -- |conduit-mention-files|
     terminal = { enabled = true, output_limit = 1024 * 1024 },
     sandbox = {
       enabled = true,
@@ -299,6 +301,32 @@ Type `@` in the prompt to attach context:
   @diagnostics    Diagnostics from all open buffers
   @quickfix       The quickfix list
   @diff           Uncommitted changes (`git diff HEAD`)
+
+                                                      *conduit-mention-files*
+The menu fuzzy-matches project files, then directories and open buffers.
+`completion.files` says where the files come from:
+
+  source = "auto"   git in a repository (tracked and untracked files,
+                    respecting .gitignore), else fd (or fdfind), else
+                    `rg --files`, else a directory walk
+           "git", "fd", "rg"
+                    That tool; the walk if it isn't available (with a
+                    warning, and in |:checkhealth|)
+           "walk"   Depth 6, skipping dot-directories and node_modules
+           {argv}   A command run in the project root that prints paths,
+                    relative or absolute, one per line, e.g.
+                    `{ "fd", "--type", "f", "--no-ignore" }`
+           function(root)
+                    Returns a list of paths
+  timeout = 2000    Milliseconds before a source is given up on; the walk
+                    is used instead
+  cache = 10000     Milliseconds a list stays fresh, per directory. A stale
+                    list is shown while a new one is made; 0 lists again on
+                    every `@`
+  max = 5000        Most files kept (a command is stopped once it has
+                    printed that many)
+
+Prompts start listing as they open, so the first `@` rarely waits.
 
 Mentions that don't match anything are left as plain text. Agents without
 embedded-context support get resource links for files. Images over 5 MB, or

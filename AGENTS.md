@@ -76,7 +76,7 @@ lua/conduit/
   policy/               [pure] Sandbox decisions (paths, commands, terminals, tool calls,
                         modes, session _meta) against a conduit.PolicyCtx
   input/                [pure] Prompt text: @ mention tokens and spans, / commands, ?/! prefix, ranking,
-                        completion items (LSP form) and picking the engine
+                        completion items (LSP form), picking the engine and the file source
   prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
   record/               [pure] History entries: merging, building, labels, markdown, scopes,
                         quickfix items
@@ -105,6 +105,8 @@ lua/conduit/
     init.lua            @ mentions → ACP content blocks (files, dirs, images, specials)
     specials.lua        @buffer, @selection, @diagnostics, @quickfix, @diff
     completion.lua      @ candidates: project files, open buffers, specials (ranked by `input`)
+    files.lua           The project's file list: git/fd/rg/command/function (`input` picks),
+                        per-root cache, prefetch, timeout, fallback walk
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
   completion/           @ and / completion in prompts, through the user's own engine
     init.lua            Items at the cursor (LSP CompletionItems from `input`), resolve, accept

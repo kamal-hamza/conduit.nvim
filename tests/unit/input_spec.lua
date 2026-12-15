@@ -102,3 +102,49 @@ test("input: completion targets, LSP items and engines", function()
     assert(input.pick_engine(false, { blink = true }) == false)
     assert(input.pick_engine("native", { blink = true }) == "native")
 end)
+
+test("input: where the @ file list comes from", function()
+    local function env(git, ...)
+        local executable = { git = true }
+        for _, name in ipairs({ ... }) do
+            executable[name] = true
+        end
+        return { git = git, executable = executable }
+    end
+    local function kind(setting, e)
+        local plan, problem = input.file_source(setting, e)
+        return plan.kind, problem
+    end
+    assert(kind("auto", env(true, "fd", "rg")) == "git")
+    assert(kind("auto", env(false, "fd", "rg")) == "fd")
+    assert(input.file_source("auto", env(false, "fdfind")).argv[1] == "fdfind")
+    assert(kind("auto", env(false, "rg")) == "rg")
+    assert(kind("auto", env(false)) == "walk")
+    assert(kind(nil, env(false)) == "walk")
+    assert(kind("rg", env(true, "fd", "rg")) == "rg", "a named tool wins over git")
+    assert(kind("walk", env(true)) == "walk")
+    local k, problem = kind("fd", env(true))
+    assert(k == "walk" and problem == "fd isn't on PATH")
+    k, problem = kind("git", env(false))
+    assert(k == "walk" and problem == "not a git repository")
+    k, problem = kind("nope", env(true))
+    assert(k == "walk" and problem:find("unknown", 1, true))
+    local plan = input.file_source({ "fd", "-t", "f" }, env(false))
+    assert(plan.kind == "command" and plan.argv[1] == "fd")
+    assert(kind({}, env(false)) == "walk")
+    local fn = function()
+        return {}
+    end
+    assert(input.file_source(fn, env(false)).fn == fn)
+    assert(input.describe_file_source(input.file_source("auto", env(false, "rg")), "auto") == "rg (auto)")
+    assert(input.describe_file_source(plan, plan.argv) == "`fd -t f`")
+end)
+
+test("input: a file source's output as relative paths", function()
+    local files, truncated =
+        input.file_list("./a.lua\r\n/root/b/c.lua\n\n/elsewhere/d.lua\n../e.lua\na.lua\nsub/\nf.lua\n", "/root/", 10)
+    assert(vim.deep_equal(files, { "a.lua", "b/c.lua", "f.lua" }), vim.inspect(files))
+    assert(not truncated)
+    files, truncated = input.file_list({ "a", "b", "c" }, "/root", 2)
+    assert(vim.deep_equal(files, { "a", "b" }) and truncated)
+end)
