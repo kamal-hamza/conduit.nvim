@@ -5,7 +5,7 @@ local hl = require("conduit.ui.hl")
 
 local M = {}
 
--- Under the modal (floats default to 50) and over everything else.
+-- Under the prompt (48, floats default to 50) and over everything else.
 local ZINDEX = 45
 
 ---@return vim.api.keyset.win_config

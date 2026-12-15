@@ -2343,6 +2343,8 @@ test("completion: conduit's language server answers engines that read LSP, alone
     -- Attached and initialized before insert mode starts: cmp-nvim-lsp only looks on InsertEnter.
     local now = vim.lsp.get_clients({ bufnr = buf, name = "conduit" })[1]
     assert(now and now.initialized, "attached at once")
+    -- Under the default float level, so engines' menus (coc's uses the default) draw over it.
+    assert(vim.api.nvim_win_get_config(win).zindex < 50)
     vim.cmd.stopinsert()
     local client = conduit_client(buf)
     assert(vim.api.nvim_buf_get_name(buf) == "conduit://prompt/" .. buf, vim.api.nvim_buf_get_name(buf))

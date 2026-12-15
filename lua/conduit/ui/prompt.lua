@@ -34,6 +34,11 @@ local MAX_HEIGHT = 8
 ---are shown in the title)
 ---@field on_submit fun(text: string, mode?: conduit.InlineMode)
 
+-- Just under the default for floats (50), over the backdrop (45): completion
+-- menus and their docs open over the prompt even when they use the default,
+-- as coc.nvim's does.
+M.ZINDEX = 48
+
 ---A leading `?` forces ask mode and `!` forces edit mode.
 M.parse_prefix = input.parse_prefix
 
@@ -150,6 +155,7 @@ function M.open(opts)
         height = height_limits() + (bar and 1 or 0),
         style = "minimal",
         border = hl.border(),
+        zindex = M.ZINDEX,
     })
     local shade = opts.modal and backdrop.open() or nil
     local win = vim.api.nvim_open_win(buf, true, win_opts)
