@@ -32,6 +32,12 @@ local GROUPS = {
     ConduitHistoryAnswer = { link = "DiagnosticInfo" },
     ConduitHistoryEdit = { link = "DiagnosticWarn" },
     ConduitHistoryChange = { link = "DiagnosticHint" },
+    -- Mention chips' accents. Chips draw the accent's colour on a tint of it
+    -- (see `chip_group`), unless the group sets a background of its own.
+    ConduitMentionChip = { link = "Special" },
+    ConduitMentionChipDir = { link = "Directory" },
+    ConduitMentionChipSpecial = { link = "ConduitMentionChip" },
+    ConduitMentionChipEmpty = { link = "Comment" },
 }
 
 ---Glyph sets: `ui.icons = true` (Unicode, in most fonts), `false` (ASCII) or
@@ -70,14 +76,33 @@ local GLYPHS = {
         effort = "󰓅",
         thought_level = "󰓅",
         mode = "󰘳",
+        -- Mention chips and the completion popup. The other sets have none: a
+        -- chip's name says enough without a Nerd Font.
+        mention_file = "",
+        mention_dir = "",
+        mention_image = "",
+        mention_special = "",
+        mention_buffer = "",
+        mention_selection = "",
+        mention_diagnostics = "",
+        mention_quickfix = "",
+        mention_diff = "",
     },
 }
 
----The glyph for `name` in the configured set.
+---The glyph for `name` in the configured set, or in `set` when given.
 ---@param name string
+---@param set? "unicode"|"ascii"|"nerd"
 ---@return string
-function M.glyph(name)
+function M.glyph(name, set)
     local icons = config.options.ui.icons
+    if set == "nerd" then
+        icons = "nerd"
+    elseif set == "unicode" then
+        icons = true
+    elseif set == "ascii" then
+        icons = false
+    end
     if icons == false then
         return GLYPHS.ascii[name] or ""
     elseif icons == "nerd" then
@@ -86,9 +111,56 @@ function M.glyph(name)
     return GLYPHS.unicode[name] or ""
 end
 
+-- Chip groups made from the theme's colours, by name: `{ accent, icon? }`.
+-- Rebuilt after `:colorscheme`, since they copy colours rather than link.
+---@type table<string, { accent: string, icon?: string }>
+local chip_groups = {}
+
+---@param name string
+---@return conduit.HlAttrs
+local function hl_attrs(name)
+    -- Only the colour fields are read; conduit.HlAttrs is the part of get_hl_info the pure model needs.
+    return vim.api.nvim_get_hl(0, { name = name, link = false }) --[[@as conduit.HlAttrs]]
+end
+
+---@param name string
+---@param spec { accent: string, icon?: string }
+local function define_chip_group(name, spec)
+    -- Chips sit on the prompt float's background; transparent floats fall back to the editor's.
+    local bg = hl_attrs("ConduitNormal").bg or hl_attrs("Normal").bg
+    -- Backgrounds themes repeat on every group: not an accent's own.
+    local plain = {} ---@type integer[]
+    for _, group in ipairs({ "Normal", "NormalFloat" }) do
+        plain[#plain + 1] = hl_attrs(group).bg
+    end
+    local chip = model.chip_colors(hl_attrs(spec.accent), bg, plain)
+    if spec.icon then
+        chip = model.chip_icon_colors(hl_attrs(spec.icon), chip)
+    end
+    vim.api.nvim_set_hl(0, name, chip --[[@as vim.api.keyset.highlight]])
+end
+
+---The highlight group a chip is drawn with: `accent`'s colour on a tint of it,
+---or with `icon`, an icon plugin's colour on the same tint.
+---@param accent string One of the `ConduitMentionChip*` groups
+---@param icon? string The icon plugin's group for an icon
+---@return string
+function M.chip_group(accent, icon)
+    M.setup()
+    local name = accent .. "Tint" .. (icon and ("_" .. icon:gsub("[^%w_]", "_")) or "")
+    if not chip_groups[name] then
+        chip_groups[name] = { accent = accent, icon = icon }
+        define_chip_group(name, chip_groups[name])
+    end
+    return name
+end
+
 local function apply_highlights()
     for name, spec in pairs(GROUPS) do
         vim.api.nvim_set_hl(0, name, vim.tbl_extend("force", spec, { default = true }))
+    end
+    for name, spec in pairs(chip_groups) do
+        define_chip_group(name, spec)
     end
 end
 

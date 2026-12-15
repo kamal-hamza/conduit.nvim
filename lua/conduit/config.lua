@@ -29,6 +29,8 @@ M.version = "0.2.0"
 
 ---@class conduit.UiConfig
 ---@field icons boolean|"nerd"
+---@field file_icons "auto"|"devicons"|"mini"|false|fun(name: string, kind: string): string?, string?
+---@field chips boolean
 ---@field spinner string[]
 ---@field inline { width: { min: integer, max: integer } }
 ---@field modal { width: { min: integer, max: integer }, height: { min: integer, max: integer }, backdrop: integer|false }
@@ -88,6 +90,12 @@ M.defaults = {
     ui = {
         -- Glyphs: true (Unicode: ◆ ◐ ⏵ ✓), false (ASCII only) or "nerd" (Nerd Font).
         icons = true,
+        -- Icons for @ mentions: "auto" (nvim-web-devicons or mini.icons, if loaded),
+        -- "devicons", "mini", false (only conduit's glyphs), or
+        -- function(name, kind) return icon, hl end.
+        file_icons = "auto",
+        -- Show @ mentions in prompts as chips (an icon and a short name).
+        chips = true,
         -- Progress animation frames; a single frame disables the animation.
         spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
         inline = {

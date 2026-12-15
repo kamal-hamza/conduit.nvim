@@ -2,6 +2,7 @@
 --- vim.ui.input for inline requests.
 local acp = require("conduit.acp")
 local backdrop = require("conduit.ui.backdrop")
+local chips = require("conduit.ui.chips")
 local completion = require("conduit.completion")
 local component = require("conduit.ui.component")
 local config = require("conduit.config")
@@ -167,6 +168,8 @@ function M.open(opts)
         "WinBarNC:ConduitPromptHeader",
     }, ",")
     vim.wo[win].winbar = bar or ""
+    -- Before the prompt's own TextChanged handler, so it sizes the window with the chips drawn.
+    chips.attach(buf, win)
 
     local shown_mode = effective_mode()
     local refresh ---@type fun()

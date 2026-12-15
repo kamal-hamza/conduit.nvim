@@ -89,27 +89,6 @@ end
 
 M.typed_mention = input.typed_mention
 
----@param item conduit.MentionItem
----@return string icon, string? hl
-function M.item_icon(item)
-    if item.kind == "special" then
-        return "", "Special"
-    elseif item.kind == "dir" then
-        return "", "Directory"
-    end
-    local ok, devicons = pcall(require, "nvim-web-devicons")
-    if ok then
-        local icon, hl = devicons.get_icon(vim.fs.basename(item.word), nil, { default = true })
-        return icon, hl
-    end
-    local mini_ok, mini = pcall(require, "mini.icons")
-    if mini_ok then
-        local icon, hl = mini.get("file", item.word)
-        return icon, hl
-    end
-    return "", nil
-end
-
 ---Forget cached file lists (e.g. after creating files).
 function M.clear_path_cache()
     cache = nil

@@ -16,6 +16,28 @@ local severity_names = { "error", "warning", "info", "hint" }
 ---@class conduit.Special
 ---@field description string
 ---@field resolve fun(ctx: conduit.MentionCtx): string? Context text, or nil if unavailable
+---@field chip? fun(ctx: conduit.MentionCtx): conduit.SpecialChip What its chip in the prompt shows.
+---Called on every keystroke, so it must be cheap: never `resolve`.
+
+---@class conduit.SpecialChip
+---@field summary? string A few words on what will be sent
+---@field empty? boolean Nothing will be sent
+---@field icon_name? string File whose icon the chip borrows
+
+---@param ctx conduit.MentionCtx
+---@return integer?
+local function valid_buf(ctx)
+    if ctx.buf and vim.api.nvim_buf_is_valid(ctx.buf) then
+        return ctx.buf
+    end
+end
+
+---@param buf integer
+---@return string
+local function buf_basename(buf)
+    local name = vim.api.nvim_buf_get_name(buf)
+    return name ~= "" and vim.fs.basename(name) or "[No Name]"
+end
 
 ---@param buf integer
 ---@return string
@@ -32,6 +54,14 @@ end
 M.all = {
     buffer = {
         description = "Contents of the buffer you were last in",
+        chip = function(ctx)
+            local buf = valid_buf(ctx)
+            if not buf then
+                return { empty = true }
+            end
+            local name = vim.api.nvim_buf_get_name(buf)
+            return { summary = buf_basename(buf), icon_name = name ~= "" and name or nil }
+        end,
         resolve = function(ctx)
             if not ctx.buf or not vim.api.nvim_buf_is_valid(ctx.buf) then
                 return nil
@@ -47,6 +77,15 @@ M.all = {
     },
     selection = {
         description = "Your last visual selection",
+        chip = function(ctx)
+            local buf = valid_buf(ctx)
+            local s = buf and vim.api.nvim_buf_get_mark(buf, "<")[1] or 0
+            local e = buf and vim.api.nvim_buf_get_mark(buf, ">")[1] or 0
+            if not buf or s == 0 or e == 0 then
+                return { empty = true }
+            end
+            return { summary = ("%s:%d-%d"):format(buf_basename(buf), s, e) }
+        end,
         resolve = function(ctx)
             if not ctx.buf or not vim.api.nvim_buf_is_valid(ctx.buf) then
                 return nil
@@ -68,6 +107,13 @@ M.all = {
     },
     diagnostics = {
         description = "Errors and warnings in open buffers",
+        chip = function()
+            local n = 0
+            for _, count in pairs(vim.diagnostic.count()) do
+                n = n + count
+            end
+            return { summary = tostring(n) }
+        end,
         resolve = function(ctx)
             local out = {}
             for _, d in ipairs(vim.diagnostic.get()) do
@@ -93,6 +139,9 @@ M.all = {
     },
     quickfix = {
         description = "Entries in the quickfix list",
+        chip = function()
+            return { summary = tostring(vim.fn.getqflist({ size = 0 }).size) }
+        end,
         resolve = function(ctx)
             local out = {}
             for _, item in ipairs(vim.fn.getqflist()) do
@@ -107,6 +156,7 @@ M.all = {
     },
     diff = {
         description = "Uncommitted changes (git diff HEAD)",
+        -- No summary: it would take running git on every keystroke.
         resolve = function(ctx)
             local res = vim.system({ "git", "diff", "HEAD" }, { cwd = ctx.root }):wait(5000)
             if res.code ~= 0 then

@@ -568,6 +568,207 @@ test("prompt: floating input submits its text and closes", function()
     assert(not vim.api.nvim_win_is_valid(win))
 end)
 
+---A prompt with `line` in it, its chips drawn. In normal mode, like a prompt the user left insert mode in.
+---@param line string
+---@return integer buf, integer win, fun(): string? submitted
+local function chip_prompt(line)
+    local got ---@type string?
+    local buf, win = require("conduit.ui.prompt").open({
+        on_submit = function(text)
+            got = text
+        end,
+    })
+    vim.cmd.stopinsert()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line })
+    require("conduit.ui.chips").refresh(buf)
+    return buf, win, function()
+        return got
+    end
+end
+
+---Chips' text in `buf`, in order.
+---@param buf integer
+---@return string[]
+local function chip_texts(buf)
+    return vim.tbl_map(function(c)
+        return c.text
+    end, require("conduit.ui.chips").chips(buf))
+end
+
+test("chips: mentions show as chips over their text, and the full text is sent", function()
+    local line = "whats @lua/conduit/rpc.lua and @lua/conduit/, @nope @diagnostics."
+    local buf, win, submitted = chip_prompt(line)
+    assert(vim.wo[win].conceallevel == 2 and vim.wo[win].concealcursor == "nvic")
+    local drawn = require("conduit.ui.chips").chips(buf)
+    assert(#drawn == 3, vim.inspect(drawn))
+    -- The chip covers the whole mention, and only the name shows.
+    assert(line:sub(drawn[1].start + 1, drawn[1].finish) == "@lua/conduit/rpc.lua", vim.inspect(drawn[1]))
+    assert(drawn[1].text == " rpc.lua ", drawn[1].text)
+    assert(drawn[2].text == " conduit/ ", drawn[2].text)
+    assert(drawn[3].text:find("diagnostics · %d+"), drawn[3].text)
+    -- Missing files stay plain text.
+    assert(not drawn[2].text:find("nope"))
+
+    vim.api.nvim_buf_call(buf, function()
+        vim.fn.maparg("<CR>", "n", false, true).callback()
+    end)
+    wait_for(function()
+        return submitted() ~= nil
+    end, "submit")
+    assert(submitted() == line, submitted())
+    assert(not vim.api.nvim_win_is_valid(win))
+end)
+
+test("chips: names that clash show their parent directory", function()
+    local buf, win = chip_prompt("@lua/conduit/mentions/init.lua @lua/conduit/input/init.lua")
+    local texts = chip_texts(buf)
+    assert(vim.deep_equal(texts, { " mentions/init.lua ", " input/init.lua " }), vim.inspect(texts))
+    vim.api.nvim_win_close(win, true)
+end)
+
+test("chips: a mention being typed stays text until the cursor leaves it", function()
+    local buf, win = chip_prompt("")
+    local function typed(line, col)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { line })
+        vim.api.nvim_win_set_cursor(win, { 1, col })
+        -- Only the chips' handler: the native popup's needs insert mode.
+        vim.api.nvim_exec_autocmds("TextChangedI", { group = "conduit.chips." .. buf, buffer = buf })
+    end
+    -- Text after it, so a normal-mode cursor can sit right after the mention.
+    typed("see @lua/conduit/rpc.lua\tmore", #"see @lua/conduit/rpc.lua")
+    assert(#chip_texts(buf) == 0, "still being typed")
+    vim.api.nvim_win_set_cursor(win, { 1, #"see @lua/conduit/rpc.lua\tmo" })
+    vim.api.nvim_exec_autocmds("CursorMovedI", { group = "conduit.chips." .. buf, buffer = buf })
+    assert(#chip_texts(buf) == 1, "the cursor moved on")
+    -- A chip stays one when text is deleted up to it (backspacing the space after it).
+    typed("see @lua/conduit/rpc.lua", #"see @lua/conduit/rpc.lua")
+    assert(#chip_texts(buf) == 1, "already a chip")
+    vim.api.nvim_win_close(win, true)
+end)
+
+test("chips: the cursor skips a chip's hidden text, and <BS> deletes it whole", function()
+    local line = "see @lua/conduit/rpc.lua now"
+    local buf, win = chip_prompt(line)
+    local start, finish = 4, #"see @lua/conduit/rpc.lua"
+    local function move(col)
+        vim.api.nvim_win_set_cursor(win, { 1, col })
+        vim.api.nvim_exec_autocmds("CursorMoved", { buffer = buf })
+        return vim.api.nvim_win_get_cursor(win)[2]
+    end
+    move(start)
+    assert(move(start + 1) == finish, "moving right lands after the chip")
+    assert(move(finish - 1) == start, "moving left lands on its start")
+
+    vim.api.nvim_win_set_cursor(win, { 1, finish })
+    vim.api.nvim_buf_call(buf, function()
+        vim.fn.maparg("<BS>", "i", false, true).callback()
+    end)
+    local now = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+    assert(now == "see  now", now)
+    assert(vim.api.nvim_win_get_cursor(win)[2] == start)
+    vim.api.nvim_win_close(win, true)
+end)
+
+test("chips: specials show a summary, and look empty when they'd send nothing", function()
+    vim.fn.setqflist({ { filename = "a.lua", lnum = 1, text = "x" }, { filename = "b.lua", lnum = 2, text = "y" } })
+    local scratch = vim.api.nvim_create_buf(false, true)
+    local last = vim.g.conduit_last_buf
+    vim.g.conduit_last_buf = scratch
+    local buf, win = chip_prompt("@quickfix @selection @diff")
+    local texts = chip_texts(buf)
+    assert(vim.deep_equal(texts, { " quickfix · 2 ", " selection ", " diff " }), vim.inspect(texts))
+    local marks = vim.api.nvim_buf_get_extmarks(buf, require("conduit.ui.chips").ns, 0, -1, { details = true })
+    local quickfix = assert(assert(marks[1][4]).virt_text)
+    assert(quickfix[1][2] == "ConduitMentionChipSpecialTint", vim.inspect(quickfix))
+    -- No selection in the last buffer: the chip says nothing will be sent.
+    local selection = assert(assert(marks[2][4]).virt_text)
+    assert(selection[1][2] == "ConduitMentionChipEmptyTint", vim.inspect(selection))
+    vim.api.nvim_win_close(win, true)
+    vim.g.conduit_last_buf = last
+    vim.api.nvim_buf_delete(scratch, { force = true })
+    vim.fn.setqflist({})
+end)
+
+test("chips: icons come from the user's icon plugin, or a function", function()
+    local icons = require("conduit.ui.icons")
+    local ui = require("conduit.config").options.ui
+    vim.api.nvim_set_hl(0, "DevIconLua", { fg = 0x51a0cf })
+    package.loaded["nvim-web-devicons"] = {
+        get_icon = function(name)
+            return name:match("%.lua$") and "L" or "F", "DevIconLua"
+        end,
+    }
+    icons.clear_cache()
+    assert(icons.describe() == "nvim-web-devicons")
+    local buf, win = chip_prompt("@lua/conduit/rpc.lua @lua/ @diff")
+    local texts = chip_texts(buf)
+    -- devicons has no directory or special icons: conduit's Nerd Font glyphs fill in.
+    assert(texts[1] == " L rpc.lua ", texts[1])
+    assert(texts[2] == " " .. require("conduit.ui.hl").glyph("mention_dir", "nerd") .. " lua/ ", texts[2])
+    local mark = vim.api.nvim_buf_get_extmarks(buf, require("conduit.ui.chips").ns, 0, -1, { details = true })[1]
+    local chunks = assert(assert(mark[4]).virt_text)
+    local icon_hl = chunks[1][2]
+    local attrs = vim.api.nvim_get_hl(0, { name = icon_hl })
+    local chip = vim.api.nvim_get_hl(0, { name = chunks[2][2] })
+    assert(attrs.fg == 0x51a0cf and attrs.bg == chip.bg, vim.inspect({ icon_hl, attrs, chip }))
+    vim.api.nvim_win_close(win, true)
+    package.loaded["nvim-web-devicons"] = nil
+
+    local seen = {}
+    ui.file_icons = function(name, kind)
+        seen[kind] = name
+        return "*"
+    end
+    buf, win = chip_prompt("@lua/conduit/rpc.lua @diff")
+    texts = chip_texts(buf)
+    assert(vim.deep_equal(texts, { " * rpc.lua ", " * diff " }), vim.inspect(texts))
+    assert(seen.special == "diff" and seen.file:find("rpc.lua$"), vim.inspect(seen))
+    vim.api.nvim_win_close(win, true)
+    ui.file_icons = "auto"
+
+    -- Without a plugin and with the default glyphs, chips are just their names.
+    icons.clear_cache()
+    buf, win = chip_prompt("@lua/conduit/rpc.lua")
+    assert(chip_texts(buf)[1] == " rpc.lua ")
+    vim.api.nvim_win_close(win, true)
+end)
+
+test("chips: colours come from the theme and follow :colorscheme", function()
+    local hl = require("conduit.ui.hl")
+    local float = vim.api.nvim_get_hl(0, { name = "NormalFloat" })
+    local special = vim.api.nvim_get_hl(0, { name = "Special" })
+    local directory = vim.api.nvim_get_hl(0, { name = "Directory" })
+    vim.api.nvim_set_hl(0, "NormalFloat", { bg = 0x101010 })
+    vim.api.nvim_set_hl(0, "Special", { fg = 0x4080ff })
+    vim.api.nvim_exec_autocmds("ColorScheme", {})
+    local name = hl.chip_group("ConduitMentionChip")
+    local got = vim.api.nvim_get_hl(0, { name = name })
+    assert(got.fg == 0x4080ff and got.bg == require("conduit.model").blend(0x4080ff, 0x101010, 80), vim.inspect(got))
+    -- A background that only repeats the editor's (as many themes set on every group) isn't the accent's own.
+    vim.api.nvim_set_hl(0, "Directory", { fg = 0x4080ff, bg = 0x101010 })
+    vim.api.nvim_exec_autocmds("ColorScheme", {})
+    local dir = vim.api.nvim_get_hl(0, { name = hl.chip_group("ConduitMentionChipDir") })
+    assert(dir.bg == got.bg, vim.inspect(dir))
+    -- A colorscheme change rebuilds them from its colours.
+    vim.api.nvim_set_hl(0, "Special", { fg = 0xff0000 })
+    vim.api.nvim_exec_autocmds("ColorScheme", {})
+    got = vim.api.nvim_get_hl(0, { name = name })
+    assert(got.fg == 0xff0000, vim.inspect(got))
+    vim.api.nvim_set_hl(0, "NormalFloat", float --[[@as vim.api.keyset.highlight]])
+    vim.api.nvim_set_hl(0, "Special", special --[[@as vim.api.keyset.highlight]])
+    vim.api.nvim_set_hl(0, "Directory", directory --[[@as vim.api.keyset.highlight]])
+    vim.api.nvim_exec_autocmds("ColorScheme", {})
+end)
+
+test("chips: ui.chips = false leaves mentions as text", function()
+    local ui = require("conduit.config").options.ui
+    ui.chips = false
+    local buf, win = chip_prompt("@lua/conduit/rpc.lua")
+    assert(#chip_texts(buf) == 0 and vim.wo[win].conceallevel == 0)
+    vim.api.nvim_win_close(win, true)
+    ui.chips = true
+end)
+
 test("mentions: special context (@buffer, @selection, @diagnostics, @quickfix)", function()
     local mentions = require("conduit.mentions")
     vim.cmd.enew()

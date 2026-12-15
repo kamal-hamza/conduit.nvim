@@ -23,6 +23,7 @@ function M.check()
     end
 
     vim.health.info("completion: " .. require("conduit.completion").describe())
+    vim.health.info("mention icons: " .. require("conduit.ui.icons").describe())
 
     local options = config.options
     vim.health.start("conduit.nvim: agents")

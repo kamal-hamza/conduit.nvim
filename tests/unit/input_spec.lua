@@ -84,6 +84,10 @@ test("input: completion targets, LSP items and engines", function()
     assert(dir.kind == 19 and dir.textEdit.newText == "lua/" and dir.command, vim.inspect(dir))
     local file = input.mention_completion({ word = "a.lua", kind = "buffer", detail = "open buffer" }, 2, range)
     assert(file.kind == 17 and file.sortText == "0002" and not file.command, vim.inspect(file))
+    -- Files and specials end with a space, so they become chips once accepted; directories don't.
+    assert(file.textEdit.newText == "a.lua ", vim.inspect(file.textEdit))
+    local special = input.mention_completion({ word = "diff", kind = "special" }, 3, range)
+    assert(special.textEdit.newText == "diff ", vim.inspect(special.textEdit))
     local cmd = input.command_completion({ name = "review", input = { hint = "what" } }, 1, range)
     assert(cmd.label == "/review" and cmd.textEdit.newText == "review ", vim.inspect(cmd))
 

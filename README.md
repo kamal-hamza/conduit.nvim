@@ -221,6 +221,32 @@ Absolute and `~/` paths work too. Mentions that don't match anything are left as
 plain text. Agents that don't accept embedded context get links instead; files
 over 256 KB and binary files are always links.
 
+Once a mention is complete (accepting a file or special adds a space after it),
+it shows as a chip: an icon and a short name, like ` rpc.lua`, `mentions/init.lua`
+when two names clash, or `diagnostics · 3` with a summary for specials. The text
+is still the full `@path` underneath, so that's what is sent, undone and
+yanked. The cursor skips over a chip, and `<BS>` right after one deletes it
+whole. A special that would send nothing (no selection) is drawn muted. Set
+`ui.chips = false` to keep mentions as text.
+
+File icons come from [nvim-web-devicons](https://github.com/nvim-tree/nvim-web-devicons)
+or [mini.icons](https://github.com/echasnovski/mini.nvim) when one is loaded,
+including plugins that replace devicons' icons, and colours from your
+colorscheme: each chip is its accent colour (`ConduitMentionChip`, `Special` by
+default; `ConduitMentionChipDir`, `ConduitMentionChipSpecial`,
+`ConduitMentionChipEmpty`) on a tint of it. Give one of those groups a
+background to use that instead. `ui.file_icons` picks the icons:
+
+```lua
+ui = {
+  file_icons = "auto",  -- "devicons", "mini" (loads it, e.g. if lazy-loaded), false,
+                        -- or function(name, kind) return icon, hl end
+},
+```
+
+The function gets a path or a special's name and its kind (`file`, `dir`,
+`image` or `special`), and covers any other icon plugin.
+
 ### Completion
 
 `@` and `/` completion goes through the completion engine you already use,
@@ -270,6 +296,8 @@ require("conduit").setup({
   },
   ui = {
     icons = true,          -- true (Unicode), false (ASCII) or "nerd"
+    file_icons = "auto",   -- icons for @ mentions: "auto" | "devicons" | "mini" | false | function
+    chips = true,          -- show @ mentions in prompts as chips
     spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" },
     inline = { width = { min = 40, max = 84 } },  -- the prompt
     -- :Conduit's prompt; backdrop: 0 (black) to 100 (no dimming), or false
@@ -388,7 +416,8 @@ ui = {
 },
 ```
 
-Components: `HelpFloat`, `Picker`, `PromptTitle` and `HistoryLine`. See
+Components: `HelpFloat`, `Picker`, `PromptTitle`, `MentionChip` and
+`HistoryLine`. See
 `:h conduit-components` for their props.
 
 ## Development
