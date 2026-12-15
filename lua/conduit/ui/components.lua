@@ -2,6 +2,7 @@
 --- `conduit.ui.component` for how they are rendered and mounted.
 local component = require("conduit.ui.component")
 local hl = require("conduit.ui.hl")
+local record = require("conduit.record")
 local text = require("conduit.text")
 
 local define = component.define
@@ -103,11 +104,7 @@ define({
         local glyph = hl.glyph(e.kind)
         local name = e.file ~= "" and vim.fn.fnamemodify(e.file, ":~:.") or "[No Name]"
         local where = (e.kind == "change" or e.project) and name or ("%s:%d"):format(name, e.line1 or 1)
-        local prompt = (e.prompt:gsub("\n.*", ""))
-        if e.kind == "change" then
-            local what = e.created and "created" or e.deleted_file and "deleted" or "changed"
-            prompt = prompt ~= "" and ("%s · %s"):format(what, prompt) or what
-        end
+        local prompt = record.entry_summary(e)
         local outcome = e.outcome and e.outcome ~= "pending" and (" " .. e.outcome) or ""
         return {
             { " " .. glyph .. " ", KIND_HL[e.kind] or "ConduitHistoryAnswer" },
