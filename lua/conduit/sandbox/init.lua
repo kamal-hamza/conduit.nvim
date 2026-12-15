@@ -36,9 +36,15 @@ end
 ---Decide on a permission request: the command it runs and the paths it touches.
 ---@param call table The request's tool call, merged over what's known about it
 ---@param cwd? string
+---@param opts? { block_writes?: boolean } Refuse commands that write files (`edits.write_commands`):
+---the agent has conduit's file tools
 ---@return conduit.Decision decision, string? reason
-function M.check_tool(call, cwd)
-    return policy.check_tool(call, paths.ctx(cwd))
+function M.check_tool(call, cwd, opts)
+    local ctx = paths.ctx(cwd)
+    if opts and opts.block_writes then
+        ctx.writes = config.options.edits.write_commands
+    end
+    return policy.check_tool(call, ctx)
 end
 
 M.permission_option_for = acp.permission.option_for

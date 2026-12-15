@@ -76,3 +76,31 @@ test("policy: tool calls, options, session meta and the summary", function()
     end)
     assert(lines[1] == "roots: /p" and lines[4] == "isolation: unavailable (ask), network off, env inherit", lines[4])
 end)
+
+test("policy: with conduit's file tools, commands that write files are refused", function()
+    local c = ctx({ commands = { default = "allow" } })
+    c.writes = require("conduit.config").defaults.edits.write_commands
+    for _, cmd in ipairs({
+        "sed -i 's/a/b/' x.lua",
+        "sed -ni 's/a/b/p' x.lua",
+        "ls && perl -pi -e 's/a/b/' x.lua",
+        "echo hi | tee x.lua",
+        "git apply fix.patch",
+        "git checkout -- x.lua",
+        "patch -p1 < fix.patch",
+    }) do
+        local decision, reason = policy.check_command(cmd, c)
+        assert(decision == "deny" and reason and reason:find("edit or write tool", 1, true), cmd)
+    end
+    local decision, reason = policy.check_command("echo hi > x.lua", c)
+    assert(
+        decision == "deny" and reason == "the command writes /p/x.lua: change files with the edit or write tool instead"
+    )
+    -- Reading, building and throwing output away still run.
+    for _, cmd in ipairs({ "sed -n 1,5p x.lua", "sed --version", "make 2> /dev/null", "git checkout main", "ls" }) do
+        assert(policy.check_command(cmd, c) == "allow", cmd)
+    end
+    -- Without the tools, it's the usual policy.
+    c.writes = nil
+    assert(policy.check_command("sed -i 's/a/b/' x.lua", c) == "allow")
+end)

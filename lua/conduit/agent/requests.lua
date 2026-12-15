@@ -88,7 +88,7 @@ function Agent:_handle_permission_request(session, params, respond)
     if own then
         return tools.answer_permission(self, session, params, merged, own, respond)
     end
-    local decision, reason = sandbox.check_tool(merged, session.cwd)
+    local decision, reason = sandbox.check_tool(merged, session.cwd, { block_writes = tools.is_enabled(self) })
     local id = type(call.toolCallId) == "string" and call.toolCallId or ""
     local option = decision ~= "ask" and acp.permission.option_for(params.options, decision) or nil
     if decision == "deny" and not option then

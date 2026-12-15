@@ -16,6 +16,8 @@ local tool = require("conduit.policy.tool")
 ---@field cwd? string Base for relative paths
 ---@field resolve fun(path: string, cwd?: string): string The absolute, canonical path
 ---@field display fun(path: string): string A path as shown in reasons (e.g. `~` for home)
+---@field writes? string[] Patterns of commands that write files, refused (with redirections into
+---the roots) because the agent has conduit's file tools to use instead
 
 return {
     is_enabled = paths.is_enabled,

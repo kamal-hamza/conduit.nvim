@@ -77,6 +77,8 @@ M.version = "0.2.0"
 ---buffers; "disk": they use their own tools, which change files on disk
 ---@field review boolean Ask before each edit is applied
 ---@field max_wait integer Milliseconds an edit waits for you to leave insert mode in its buffer
+---@field write_commands string[] Lua patterns of commands that write files, refused for agents
+---that have conduit's tools (as are redirections into the project)
 
 ---@class conduit.CommandPolicy
 ---@field default "ask"|"allow"|"deny" For commands no rule matches
@@ -279,6 +281,27 @@ M.defaults = {
         review = false,
         -- How long an edit waits for you to leave insert mode in its buffer, in ms.
         max_wait = 3000,
+        -- Commands that change files in place, refused while the agent has conduit's tools,
+        -- so its edits can't go around them (redirections into the project are too). Matched
+        -- against each part of a command line, like sandbox.commands.
+        write_commands = {
+            "^sed.*%s%-%a*i",
+            "^sed.*%s%-%-in%-place",
+            "^perl.*%s%-%a*i",
+            "^ruby.*%s%-%a*i",
+            "^g?awk%s.*inplace",
+            "^tee%f[%s%z]",
+            "^patch%f[%s%z]",
+            "^ed%f[%s%z]",
+            "^ex%f[%s%z]",
+            "^truncate%f[%s%z]",
+            "^dd%s.*of=",
+            "^git%s+apply%f[%s%z]",
+            "^git%s+checkout%s.*%-%-",
+            "^git%s+restore%f[%s%z]",
+            "^git%s+stash%s+pop%f[%s%z]",
+            "^git%s+stash%s+apply%f[%s%z]",
+        },
     },
     log_level = vim.log.levels.WARN,
 }
@@ -295,6 +318,9 @@ function M.setup(opts)
         if cmds and cmds[key] then
             M.options.sandbox.commands[key] = vim.deepcopy(cmds[key])
         end
+    end
+    if opts and opts.edits and opts.edits.write_commands then
+        M.options.edits.write_commands = vim.deepcopy(opts.edits.write_commands)
     end
 end
 

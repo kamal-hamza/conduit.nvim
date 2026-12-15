@@ -2846,6 +2846,34 @@ test("lock: locked lines can't be typed in, deleted or replaced; lines around th
     vim.cmd("bwipeout!")
 end)
 
+test("tools: the agent's shell commands can't write files around conduit's tools", function()
+    local config = require("conduit.config").options
+    local agent = extra_agent("tooled", "--acp-mcp")
+    local call = { toolCallId = "sh", kind = "execute", rawInput = { command = "sed -i 's/a/b/' x.lua" } }
+    local function answer()
+        local got
+        agent:_handle_permission_request(null_handler, {
+            toolCall = call,
+            options = {
+                { optionId = "allow", name = "Allow", kind = "allow_once" },
+                { optionId = "reject", name = "Reject", kind = "reject_once" },
+            },
+        }, function(_, result)
+            got = result.outcome.optionId
+        end)
+        return got
+    end
+    local msgs = capture_notify(function()
+        assert(answer() == "reject")
+    end)
+    assert(msgs[1]:find("edit or write tool", 1, true), vim.inspect(msgs))
+    -- Agents on their own tools may still use sed.
+    config.edits.route = "disk"
+    assert(answer() == "allow")
+    config.edits.route = "auto"
+    drop_agent("tooled")
+end)
+
 test("tools: a pending edit locks its lines, and review can refuse it", function()
     local config = require("conduit.config").options
     local lock = require("conduit.ui.lock")
