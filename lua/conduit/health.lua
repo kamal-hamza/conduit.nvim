@@ -29,6 +29,12 @@ function M.check()
             or ("answers: filetype `%s`, markdown plugins stay away"):format(sidebar_ft)
     )
     vim.health.info("completion: " .. require("conduit.completion").describe())
+    local files, problem = require("conduit.mentions.files").describe()
+    if problem then
+        vim.health.warn(("@ files: %s (%s)"):format(files, problem))
+    else
+        vim.health.info("@ files: " .. files)
+    end
     vim.health.info("mention icons: " .. require("conduit.ui.icons").describe())
 
     local options = config.options

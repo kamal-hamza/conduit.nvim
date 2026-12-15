@@ -1,52 +1,13 @@
 --- Candidates for `@` mentions: project files and directories, open buffers
 --- and specials, ranked by `input`. `conduit.completion` delivers them to the
 --- user's completion engine.
+local files_source = require("conduit.mentions.files")
 local input = require("conduit.input")
 local specials = require("conduit.mentions.specials")
 
 local M = {}
 
 M.max_items = 100
-
----@type { root: string, time: integer, files: string[], dirs: string[] }?
-local cache
-
----Relative file and directory paths under `root`: git-tracked plus untracked
----(respecting .gitignore) when in a repo, otherwise a bounded directory walk.
----@param root string
----@return string[] files, string[] dirs
-function M.project_paths(root)
-    if cache and cache.root == root and vim.uv.now() - cache.time < 10000 then
-        return cache.files, cache.dirs
-    end
-    local files = {}
-    local res = vim.system({ "git", "ls-files", "--cached", "--others", "--exclude-standard" }, { cwd = root })
-        :wait(2000)
-    if res.code == 0 and res.stdout then
-        files = vim.split(res.stdout, "\n", { trimempty = true })
-    else
-        for name, type in
-            vim.fs.dir(root, {
-                depth = 6,
-                skip = function(dir)
-                    local base = vim.fs.basename(dir)
-                    return not base:match("^%.") and base ~= "node_modules"
-                end,
-            })
-        do
-            if type == "file" then
-                table.insert(files, name)
-                if #files >= 5000 then
-                    break
-                end
-            end
-        end
-    end
-
-    local dirs = input.parent_dirs(files)
-    cache = { root = root, time = vim.uv.now(), files = files, dirs = dirs }
-    return files, dirs
-end
 
 ---@return table<string, true> Relative paths of listed file buffers
 local function open_buffers(root)
@@ -69,7 +30,7 @@ end
 ---@return conduit.MentionItem[]
 function M.completion_items(query, root)
     root = root or vim.fn.getcwd()
-    local files, dirs = M.project_paths(root)
+    local files, dirs = files_source.get(root)
     local descriptions = {} ---@type table<string, string>
     for name, special in pairs(specials.all) do
         descriptions[name] = special.description
@@ -91,7 +52,7 @@ M.typed_mention = input.typed_mention
 
 ---Forget cached file lists (e.g. after creating files).
 function M.clear_path_cache()
-    cache = nil
+    files_source.clear()
 end
 
 return M

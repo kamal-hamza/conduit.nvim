@@ -86,6 +86,10 @@ function M.attach(buf, opts)
         commands.attach_source(buf, opts.commands)
     end
     engines.attach(buf)
+    -- List the project's files now, so the first @ doesn't wait for them.
+    if engines.current() then
+        require("conduit.mentions.files").prefetch()
+    end
 end
 
 ---Accept the open completion item, if a menu is open.

@@ -19,10 +19,17 @@ M.version = "0.2.0"
 ---@field enabled boolean Offer to run the agent's commands (ACP `terminal` capability)
 ---@field output_limit integer Most bytes of output kept per command
 
+---@class conduit.FilesConfig
+---@field source conduit.FileSourceSetting
+---@field timeout integer
+---@field cache integer
+---@field max integer
+
 ---@class conduit.CompletionConfig
 ---@field engine "auto"|"lsp"|"coc"|"native"|false
 ---@field exclusive boolean
 ---@field accept? fun(): boolean
+---@field files conduit.FilesConfig
 
 ---A float border, as `nvim_open_win` takes it.
 ---@alias conduit.Border ""|"none"|"single"|"double"|"rounded"|"solid"|"shadow"|"bold"|string[]
@@ -150,6 +157,20 @@ M.defaults = {
         -- fun(): boolean, for <CR> with an engine conduit doesn't know: accept the
         -- open item and return true, or return false to send the prompt.
         accept = nil,
+        -- The project's files for `@` mentions.
+        files = {
+            -- "auto": git in a repo, else fd (or fdfind), else rg, else a directory walk
+            -- (depth 6, no dot-dirs or node_modules). Or "git", "fd", "rg", "walk", a
+            -- command run in the project root that prints paths (a list, e.g.
+            -- { "fd", "-t", "f" }), or function(root) returning paths.
+            source = "auto",
+            -- Milliseconds before a source is given up on (then the walk is used).
+            timeout = 2000,
+            -- Milliseconds a list stays fresh; 0 lists again on every @.
+            cache = 10000,
+            -- Most files kept, from any source.
+            max = 5000,
+        },
     },
     terminal = {
         -- Let agents run commands through Neovim (ACP terminals), under `sandbox`.
