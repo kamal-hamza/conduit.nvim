@@ -11,6 +11,23 @@ test("input: mention tokens, typed mentions and images", function()
     assert(input.image_mime("RIFF....WEBP") == "image/webp" and input.image_mime("text") == nil)
 end)
 
+test("input: mention spans cover what resolves, without trailing punctuation", function()
+    local known = { ["a.lua"] = "A", ["lua/"] = "L", diagnostics = "D" }
+    local function resolve(name)
+        return known[name]
+    end
+    local line = "@a.lua, see @lua/ and @nope mail@a.lua @diagnostics."
+    local spans = input.mention_spans(line, resolve)
+    assert(#spans == 3, vim.inspect(spans))
+    assert(spans[1].start == 0 and spans[1].finish == 6 and spans[1].name == "a.lua" and spans[1].target == "A")
+    assert(line:sub(spans[2].start + 1, spans[2].finish) == "@lua/", vim.inspect(spans[2]))
+    assert(line:sub(spans[3].start + 1, spans[3].finish) == "@diagnostics", vim.inspect(spans[3]))
+    -- A name that resolves as written keeps its punctuation (files can end in a dot).
+    known["a.lua,"] = "comma"
+    assert(input.mention_spans("@a.lua,", resolve)[1].target == "comma")
+    assert(#input.mention_spans("@... and @", resolve) == 0)
+end)
+
 test("input: prefixes and commands", function()
     assert(select(2, input.parse_prefix("? why", "auto")) == "ask")
     assert(input.parse_prefix("! fix", "auto") == "fix")

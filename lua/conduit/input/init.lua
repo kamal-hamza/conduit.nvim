@@ -10,6 +10,7 @@ return {
     PATH_CHARS = mentions.PATH_CHARS,
     mention_tokens = mentions.mention_tokens,
     typed_mention = mentions.typed_mention,
+    mention_spans = mentions.mention_spans,
     is_image_name = mentions.is_image_name,
     image_mime = mentions.image_mime,
     parse_prefix = commands.parse_prefix,

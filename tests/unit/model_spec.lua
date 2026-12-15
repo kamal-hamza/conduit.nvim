@@ -45,3 +45,62 @@ test("model: history list filters by scope and query", function()
     list:filter("fix")
     assert(#list.filtered == 1 and assert(list:selected()).id == "2")
 end)
+
+test("model: chip labels are short and tell paths apart", function()
+    local labels = model.chip_labels({
+        { kind = "file", name = "lua/conduit/rpc.lua" },
+        { kind = "file", name = "lua/conduit/mentions/init.lua" },
+        { kind = "file", name = "lua/conduit/input/init.lua" },
+        { kind = "dir", name = "lua/conduit/" },
+        { kind = "special", name = "diagnostics", summary = "3" },
+        { kind = "special", name = "diff" },
+        -- The same file twice isn't a clash.
+        { kind = "file", name = "lua/conduit/rpc.lua" },
+    })
+    assert(
+        vim.deep_equal(labels, {
+            "rpc.lua",
+            "mentions/init.lua",
+            "input/init.lua",
+            "conduit/",
+            "diagnostics · 3",
+            "diff",
+            "rpc.lua",
+        }),
+        vim.inspect(labels)
+    )
+    -- Paths that only differ higher up use as many parents as it takes.
+    local deep =
+        model.chip_labels({ { kind = "file", name = "a/x/init.lua" }, { kind = "file", name = "b/x/init.lua" } })
+    assert(vim.deep_equal(deep, { "a/x/init.lua", "b/x/init.lua" }), vim.inspect(deep))
+end)
+
+test("model: chip colours tint the theme's accent", function()
+    local chip = model.chip_colors({ fg = 0x4080ff, ctermfg = 12 }, 0x101010)
+    assert(chip.fg == 0x4080ff and chip.bg == model.blend(0x4080ff, 0x101010, 80), vim.inspect(chip))
+    local cterm = assert(chip.cterm)
+    assert(chip.ctermfg == 12 and cterm.underline and not chip.underline, "underlined without truecolor only")
+    -- A background the user gave the accent is kept.
+    local own = model.chip_colors({ fg = 1, bg = 2, ctermbg = 3 }, 0x101010)
+    assert(own.bg == 2 and own.ctermbg == 3 and own.cterm == nil, vim.inspect(own))
+    -- A background that's only the editor's (themes set it on every group) still gets the tint.
+    local plain = model.chip_colors({ fg = 0x4080ff, bg = 0x1f1f1f }, 0x101010, { 0x1f1f1f })
+    assert(plain.bg == chip.bg, vim.inspect(plain))
+    -- Nothing to tint over (transparent floats): underlined instead.
+    local bare = model.chip_colors({ fg = 0x4080ff }, nil)
+    assert(bare.bg == nil and bare.underline, vim.inspect(bare))
+    -- Icons keep their plugin's colour on the chip's background.
+    local icon = model.chip_icon_colors({ fg = 0x51a0cf }, chip)
+    assert(icon.fg == 0x51a0cf and icon.bg == chip.bg and icon.ctermfg == 12, vim.inspect(icon))
+end)
+
+test("model: picking the icon plugin", function()
+    local none = {}
+    assert(model.pick_icon_provider("auto", none) == false)
+    assert(model.pick_icon_provider("auto", { mini = true }) == "mini")
+    assert(model.pick_icon_provider("auto", { devicons = true, mini = true }) == "devicons")
+    -- Named ones are used even when not loaded yet (lazy-loaded plugins).
+    assert(model.pick_icon_provider("mini", none) == "mini")
+    assert(model.pick_icon_provider(false, { devicons = true }) == false)
+    assert(model.pick_icon_provider(function() end, none) == "custom")
+end)
