@@ -162,7 +162,173 @@ whole project):
 | `u` | Revert an edit or change, if the file hasn't changed since |
 | `dd` | Delete the entry |
 
+`:Conduit history qf` sends the entries to the quickfix list instead.
 `history.max_entries` caps it per project (default 1000).
+
+#### Your own picker
+
+`history.picker` decides how the list is shown:
+
+- `"float"` (default): conduit's list above.
+- `"select"`: `vim.ui.select`, so telescope (telescope-ui-select), fzf-lua
+  (`register_ui_select`), snacks (`ui_select`), dressing or whatever you route it
+  to. Picking an entry shows it in the sidebar, where `f` follows up and `gf`
+  jumps.
+- `function(items, ctx)`: your own picker, with a preview and any keys. Each
+  item has `entry`, `text` (one-line label), `preview` (the entry as markdown),
+  `filename`, `lnum` and `end_lnum`. `ctx` has `scope`, `file` and `actions`:
+  `show`, `jump`, `follow_up`, `rerun`, `revert` and `delete`, each taking
+  `item.entry`. If it errors, conduit's list opens instead.
+
+These recipes preview the entry, show it on `<CR>`, revert on `<C-r>` and delete
+on `<C-x>`:
+
+<details><summary>snacks.nvim</summary>
+
+```lua
+history = {
+  picker = function(items, ctx)
+    Snacks.picker.pick({
+      title = "conduit history",
+      items = vim.tbl_map(function(item)
+        return {
+          text = item.text,
+          file = item.filename,
+          pos = { item.lnum, 0 },
+          preview = { text = item.preview, ft = "markdown" },
+          entry = item.entry,
+        }
+      end, items),
+      format = "text",
+      preview = "preview",
+      confirm = function(picker, item)
+        picker:close()
+        if item then
+          ctx.actions.show(item.entry)
+        end
+      end,
+      actions = {
+        conduit_revert = function(_, item)
+          ctx.actions.revert(item.entry)
+        end,
+        conduit_delete = function(picker, item)
+          ctx.actions.delete(item.entry)
+          picker:close()
+        end,
+      },
+      win = {
+        input = {
+          keys = {
+            ["<C-r>"] = { "conduit_revert", mode = { "n", "i" } },
+            ["<C-x>"] = { "conduit_delete", mode = { "n", "i" } },
+          },
+        },
+      },
+    })
+  end,
+},
+```
+</details>
+
+<details><summary>telescope.nvim</summary>
+
+```lua
+history = {
+  picker = function(items, ctx)
+    local actions = require("telescope.actions")
+    local state = require("telescope.actions.state")
+    require("telescope.pickers")
+      .new({}, {
+        prompt_title = "conduit history",
+        finder = require("telescope.finders").new_table({
+          results = items,
+          entry_maker = function(item)
+            return { value = item, display = item.text, ordinal = item.text }
+          end,
+        }),
+        sorter = require("telescope.config").values.generic_sorter({}),
+        previewer = require("telescope.previewers").new_buffer_previewer({
+          define_preview = function(self, e)
+            vim.api.nvim_buf_set_lines(self.state.bufnr, 0, -1, false, vim.split(e.value.preview, "\n"))
+            vim.bo[self.state.bufnr].filetype = "markdown"
+          end,
+        }),
+        attach_mappings = function(buf, map)
+          actions.select_default:replace(function()
+            local e = state.get_selected_entry()
+            actions.close(buf)
+            if e then
+              ctx.actions.show(e.value.entry)
+            end
+          end)
+          map({ "i", "n" }, "<C-r>", function()
+            ctx.actions.revert(state.get_selected_entry().value.entry)
+          end)
+          map({ "i", "n" }, "<C-x>", function()
+            local e = state.get_selected_entry()
+            actions.close(buf)
+            ctx.actions.delete(e.value.entry)
+          end)
+          return true
+        end,
+      })
+      :find()
+  end,
+},
+```
+</details>
+
+<details><summary>fzf-lua</summary>
+
+```lua
+history = {
+  picker = function(items, ctx)
+    local lines, by_text = {}, {}
+    for _, item in ipairs(items) do
+      lines[#lines + 1] = item.text
+      by_text[item.text] = item
+    end
+    local function entry(selected)
+      local item = selected[1] and by_text[selected[1]]
+      return item and item.entry
+    end
+    require("fzf-lua").fzf_exec(lines, {
+      prompt = "conduit history> ",
+      preview = function(selected)
+        return by_text[selected[1]].preview
+      end,
+      actions = {
+        ["default"] = function(selected)
+          local e = entry(selected)
+          if e then
+            ctx.actions.show(e)
+          end
+        end,
+        ["ctrl-r"] = function(selected)
+          ctx.actions.revert(entry(selected))
+        end,
+        ["ctrl-x"] = function(selected)
+          ctx.actions.delete(entry(selected))
+        end,
+      },
+    })
+  end,
+},
+```
+</details>
+
+#### Quickfix
+
+`:Conduit history qf` fills the quickfix list, fires `QuickFixCmdPost` (pattern
+`conduit`, as `:make` and `:grep` do), and if none of your autocmds showed the
+list, opens it per `history.quickfix`:
+
+- `"copen"` (default): a plain `:copen`, so your own quickfix window applies
+  (quicker.nvim, nvim-bqf, trouble's "replace the quickfix window" recipe).
+- `function(title)`: open it yourself, e.g.
+  `function() vim.cmd("Trouble qflist open") end` or
+  `function() require("quicker").open({ focus = false }) end`.
+- `false`: only set the list.
 
 ### Sandbox
 
@@ -330,7 +496,12 @@ require("conduit").setup({
     options = {},          -- session options for every request, e.g. { effort = "low" }
     mcp_servers = false,   -- give requests the MCP servers (each request is a new session)
   },
-  history = { enabled = true, max_entries = 1000 },
+  history = {
+    enabled = true,
+    max_entries = 1000,
+    picker = "float",      -- "float" | "select" | function(items, ctx) (see "History")
+    quickfix = "copen",    -- "copen" | false | function(title): how `history qf` opens the list
+  },
   mcp_servers = {},
   completion = {
     engine = "auto",       -- "auto" | "lsp" | "coc" | "native" | false
