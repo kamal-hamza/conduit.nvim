@@ -120,8 +120,8 @@ local function map_keys(buf)
         step_answers(-vim.v.count1)
     end, "newer answer")
     map("gh", function()
-        -- Required on use: conduit.ui.history_float requires this module.
-        require("conduit.ui.history_float").open()
+        -- Required on use: the history list requires this module.
+        require("conduit.history.pick").open()
     end, "browse the history")
     map("g?", function()
         help_float.open("conduit sidebar", HELP)
