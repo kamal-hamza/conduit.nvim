@@ -2874,6 +2874,37 @@ test("tools: the agent's shell commands can't write files around conduit's tools
     drop_agent("tooled")
 end)
 
+test("tools: inline edits are made with the edit tool, into the buffer", function()
+    clear_history()
+    local config = require("conduit.config").options
+    extra_agent("tooled", "--acp-mcp")
+    config.inline.agent = "tooled"
+    local path = temp_file({ "keep", "local a = 1", "local b = 2", "keep" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    local job = assert(conduit.inline(2, 3, "uppercase it"))
+    wait_turn(job)
+    assert(job.tools_mode and job.kind == "edit", vim.inspect({ job.tools_mode, job.kind, job.text }))
+    assert(
+        vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "keep", "LOCAL A = 1", "LOCAL B = 2", "keep" })
+    )
+    -- No sidebar for an edit, one history entry, and nothing on disk.
+    assert(require("conduit.ui.sidebar").source.job ~= job)
+    local edits_made = vim.tbl_filter(function(e)
+        return e.kind == "edit"
+    end, history_entries())
+    assert(#edits_made == 1 and edits_made[1].prompt == "uppercase it", vim.inspect(edits_made))
+    assert(vim.fn.readfile(path)[2] == "local a = 1")
+    -- Questions are still answered in the sidebar.
+    job = assert(conduit.inline(2, 3, "explain it"))
+    wait_turn(job)
+    assert(job.kind == "answer" and sidebar_text():find("adds", 1, true), sidebar_text())
+    config.inline.agent = nil
+    reset_sidebar()
+    changes_cleanup()
+    drop_agent("tooled")
+end)
+
 test("tools: a pending edit locks its lines, and review can refuse it", function()
     local config = require("conduit.config").options
     local lock = require("conduit.ui.lock")

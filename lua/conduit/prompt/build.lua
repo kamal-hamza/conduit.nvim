@@ -23,6 +23,26 @@ Reply with ONLY <replace>, then the full replacement for the selected lines in o
     ask = [[You are answering a question about a selection in Neovim. Answer the request below concisely in Markdown. Do not rewrite the code unless asked to show an example.]],
 }
 
+-- When the agent has conduit's edit tool (`edits.tools`): it changes the lines
+-- itself, into the user's buffer, and says so.
+local TOOL_CONTEXT = [[
+
+Make changes with the edit tool (it puts them in the user's buffer); never change files any other way. The selected lines are in `%s`. If the request needs changes to other places or files, make those too. Files and context mentioned with @ in the request are attached.
+
+Request: %s
+
+Lines %d-%d of `%s`:
+````%s
+%s
+````]]
+
+local TOOL_PROMPTS = {
+    auto = [[You are helping with a selection in Neovim. Decide what the request below needs:
+- If it asks you to change, fix, add to or rewrite the code, make the changes with the edit tool, then reply with ONLY <edited> and one short line saying what you changed.
+- Otherwise (a question, an explanation, a review), answer concisely in Markdown, without <edited>, and change nothing.]],
+    edit = [[You are making an inline edit in Neovim. Change the selected lines according to the request below with the edit tool, then reply with ONLY <edited> and one short line saying what you changed.]],
+}
+
 local CONTINUE = [[
 
 This continues an earlier conversation about the same lines:
@@ -33,10 +53,23 @@ This continues an earlier conversation about the same lines:
 ---The prompt for a request: its text, extra content blocks, and the mode it really runs in.
 ---@param opts { instruction: string, continues?: { text?: string } }
 ---@param mode conduit.InlineMode
----@param where { line1: integer, line2: integer, path: string, ft: string, code: string }
+---@param where { line1: integer, line2: integer, path: string, file?: string, ft: string, code: string }
+---`file`: the absolute path, when the agent has conduit's edit tool
 ---@return string text, table[]? extra, conduit.InlineMode mode
 function M.build(opts, mode, where)
     local context = CONTEXT:format(opts.instruction, where.line1, where.line2, where.path, where.ft, where.code)
+    if where.file and TOOL_PROMPTS[mode] and not opts.continues and not input.split_command(opts.instruction) then
+        context = TOOL_CONTEXT:format(
+            where.file,
+            opts.instruction,
+            where.line1,
+            where.line2,
+            where.path,
+            where.ft,
+            where.code
+        )
+        return TOOL_PROMPTS[mode] .. context, nil, mode
+    end
     if opts.continues then
         return PROMPTS.ask .. CONTINUE:format(opts.continues.text or "") .. context, nil, "ask"
     elseif input.split_command(opts.instruction) then

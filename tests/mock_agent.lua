@@ -37,7 +37,8 @@
 -- takes `{ tool, args, permission? }`: reports the tool call (named
 -- `mcp__<server>__<tool>`, as Claude's adapter does), asks permission unless
 -- `permission = false`, then sends `tools/call` through `mcp/message` and says
--- `result <isError> <text>`.
+-- `result <isError> <text>`. Inline edit requests that offer the edit tool get
+-- the selection upper-cased through it, then `<edited>` and a summary.
 --
 -- Terminals: `term <json>` takes `{ create = <terminal/create params>, steps = {...} }`,
 -- creates the terminal, shows it in a tool call, then runs each step: "wait",
@@ -507,7 +508,8 @@ local mcp_calls = 0
 ---`mcp-call`: one of the client's tools, the way Claude's adapter runs it.
 ---@param sid string
 ---@param spec { tool: string, args: table, permission?: boolean }
-local function mcp_call(sid, spec)
+---@param quiet? boolean Don't say the result (inline edits say `<edited>` instead)
+local function mcp_call(sid, spec, quiet)
     mcp_calls = mcp_calls + 1
     local id = "mcp-" .. mcp_calls
     local name = ("mcp__%s__%s"):format(acp_servers[sid] and acp_servers[sid].name or "?", spec.tool)
@@ -532,13 +534,17 @@ local function mcp_call(sid, spec)
         })
         if perm.outcome.optionId ~= "allow" then
             update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "failed" })
-            say(sid, "refused")
+            if not quiet then
+                say(sid, "refused")
+            end
             return { stopReason = "end_turn" }
         end
     end
     local result, err = mcp_request(sid, "tools/call", { name = name, arguments = spec.args }, id)
     update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "completed" })
-    if err then
+    if quiet then
+        return { stopReason = "end_turn" }
+    elseif err then
         say(sid, "error " .. vim.json.encode(err))
     else
         say(sid, ("result %s %s"):format(tostring(result.isError), result.content[1].text))
@@ -650,6 +656,17 @@ handlers["session/prompt"] = function(params)
     local inline_request = text:match("Request: (.-)\n\nLines")
     if inline_request and inline_request:match("^run") then
         return run_command(sid, false)
+    end
+    local tool_file = text:match("The selected lines are in `(.-)`%.")
+    if inline_request and code and tool_file and not inline_request:match("^explain") then
+        -- With the client's edit tool: change the lines through it, then say so.
+        mcp_call(sid, {
+            tool = "edit",
+            args = { file_path = tool_file, old_string = code, new_string = code:upper() },
+        }, true)
+        say(sid, "<edi")
+        say(sid, "ted> upper-cased the lines")
+        return { stopReason = "end_turn" }
     end
     if inline_request and code then
         if inline_request:match("^short") then

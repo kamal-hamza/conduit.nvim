@@ -1,6 +1,7 @@
 --- An inline request in flight: its session, the reply as it streams, the
 --- spinner over the range, and what happens when the turn ends (an edit lands in
 --- the buffer, an answer stays in the sidebar).
+local edits = require("conduit.edits")
 local history = require("conduit.history")
 local hl = require("conduit.ui.hl")
 local mentions = require("conduit.mentions")
@@ -26,6 +27,7 @@ local ns = vim.api.nvim_create_namespace("conduit.inline")
 ---@field mode conduit.InlineMode
 ---@field project? boolean About the whole project (`:Conduit`): no range decorations, always an answer
 ---@field kind? "edit"|"answer" What the reply turned out to be; nil until known
+---@field tools_mode? boolean The agent makes its edits with conduit's edit tool, not `<replace>`
 ---@field session_id? string
 ---@field text string The current turn's reply
 ---@field history { role: "user"|"agent", text: string }[]
@@ -162,7 +164,8 @@ function Job:_detect_reply_kind()
         return
     end
     -- Project requests change files through tools: their text is always an answer.
-    local kind = self.project and "answer" or prompts.classify(self.text, self.mode)
+    local kind = self.project and "answer"
+        or prompts.classify(self.text, self.mode, self.tools_mode and prompts.EDITED or nil)
     if kind == "answer" then
         self:_show_answer()
     else
@@ -195,6 +198,19 @@ function Job:_conversation_text()
     return self.prior .. self.text
 end
 
+---How many of conduit's edit and write calls the agent made this session.
+---@return integer
+function Job:_tool_edit_count()
+    local count = 0
+    for _, call in pairs(self.tools) do
+        local own = edits.tools.tool_of_call(call)
+        if (own == "edit" or own == "write") and call.status == "completed" then
+            count = count + 1
+        end
+    end
+    return count
+end
+
 ---@param id string
 ---@param fields table
 function Job:_remember_tool_call(id, fields)
@@ -216,13 +232,19 @@ function Job:on_update(update)
                 sidebar.redraw_if_showing(self)
             end
         elseif self.kind == "edit" then
-            self:_set_phase(prompts.edit_progress(self.text))
+            self:_set_phase(self.tools_mode and "editing…" or prompts.edit_progress(self.text))
         end
     elseif kind == "agent_thought_chunk" then
         self:_set_phase("thinking…")
     elseif kind == "tool_call" and type(update.toolCallId) == "string" then
         self:_remember_tool_call(update.toolCallId, update)
         local title = type(update.title) == "string" and update.title:match("^[^\n]*") or nil
+        local own = edits.tools.tool_of_call(update)
+        if own then
+            local input = type(update.rawInput) == "table" and update.rawInput or {}
+            local file = type(input.file_path) == "string" and vim.fn.fnamemodify(input.file_path, ":t") or ""
+            title = vim.trim((own == "read" and "reading " or "editing ") .. file)
+        end
         self:_set_phase(title or "running a tool…")
     elseif kind == "tool_call_update" and type(update.toolCallId) == "string" then
         self:_remember_tool_call(update.toolCallId, update)
@@ -317,6 +339,13 @@ function Job:_on_turn_done(err)
     -- Edit (or nothing at all): apply and finish.
     local first, last = self:_selection_rows()
     self:_end_session()
+    if self.tools_mode and not self.cancelled and not err then
+        -- The edit tool already put the changes in place, and in the history.
+        if self:_tool_edit_count() == 0 then
+            vim.notify("[conduit] the agent made no edits", vim.log.levels.WARN)
+        end
+        return
+    end
     if self.cancelled then
         return vim.notify("[conduit] inline request cancelled", vim.log.levels.INFO)
     elseif err then

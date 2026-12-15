@@ -9,6 +9,7 @@ local Job = require("conduit.inline.job")
 local acp = require("conduit.acp")
 local agents = require("conduit.agents")
 local config = require("conduit.config")
+local fs = require("conduit.fs")
 local history_view = require("conduit.history.view")
 local input = require("conduit.input")
 local log = require("conduit.log")
@@ -17,6 +18,7 @@ local prompt = require("conduit.ui.prompt")
 local prompts = require("conduit.prompt")
 local sandbox = require("conduit.sandbox")
 local sidebar = require("conduit.ui.sidebar")
+local tools = require("conduit.tools")
 
 local M = {}
 
@@ -113,15 +115,28 @@ function M.start_job(opts)
         ft = vim.bo[buf].filetype,
         code = table.concat(lines, "\n"),
     }
-    local text, extra, mode
-    if opts.project then
-        -- An empty, unnamed buffer is no context worth sending.
-        local has_file = vim.api.nvim_buf_get_name(buf) ~= "" or where.code ~= ""
-        text, extra, mode = prompts.build_project(opts, job.mode, has_file and where or nil)
-    else
-        text, extra, mode = prompts.build(opts, job.mode, where)
+    local name = vim.api.nvim_buf_get_name(buf)
+    ---The prompt, once the agent has started: whether it has conduit's tools decides how edits are made.
+    ---@return string text, table[]? extra
+    local function build()
+        local text, extra, mode
+        if opts.project then
+            -- An empty, unnamed buffer is no context worth sending.
+            local has_file = name ~= "" or where.code ~= ""
+            text, extra, mode = prompts.build_project(opts, job.mode, has_file and where or nil)
+        else
+            if name ~= "" and tools.is_enabled(job.agent) then
+                where.file = fs.canonical_path(name)
+                job.tools_mode = true
+            end
+            text, extra, mode = prompts.build(opts, job.mode, where)
+            if mode == "ask" then
+                job.tools_mode = nil
+            end
+        end
+        job.mode = mode
+        return text, extra
     end
-    job.mode = mode
     if opts.continues then
         job.prior = (opts.continues.text or "") .. ("\n\n---\n\n**You:** %s\n\n"):format(opts.instruction)
         -- Asked from the sidebar: it shows the conversation from the start.
@@ -148,6 +163,7 @@ function M.start_job(opts)
                     return fail_start(serr)
                 end
                 job:_set_phase("thinking…")
+                local text, extra = build()
                 job:_send_turn(text, opts.instruction, extra)
             end,
             vim.tbl_extend(
