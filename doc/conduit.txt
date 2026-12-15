@@ -14,14 +14,17 @@ CONTENTS                                                    *conduit-contents*
 
 conduit.nvim is a minimal way to use AI coding agents in Neovim. It keeps
 Neovim a text editor: there is no chat panel. Select some lines and say what
-you want, or run `:Conduit` to ask about the whole project (|conduit-project|). Changes land in the file; explanations open in a
-read-only sidebar that never takes focus. Everything the agent does is kept in
+you want, or run `:Conduit` to ask about the whole project (|conduit-project|).
+Changes land in your buffers; explanations open in a read-only sidebar that
+never takes focus. Everything the agent does is kept in
 a per-project history, and a sandbox decides what it may touch and run.
 
 Neovim acts as an Agent Client Protocol (ACP) client: conduit spawns an ACP
 agent (Claude Code, Gemini CLI, Codex, ...) as a subprocess and talks JSON-RPC
-to it over stdio. Agent file reads and writes go through loaded buffers when
-there are any, so agents see unsaved changes.
+to it over stdio: ACP v2, or v1 for agents that only speak that. Agents that
+can (Claude Code) read and write files through your buffers with conduit's own
+tools, so they see unsaved changes and never change a file you're editing on
+disk (|conduit-edits|).
 
 See https://agentclientprotocol.com for the protocol.
 
@@ -68,19 +71,23 @@ See https://agentclientprotocol.com for the protocol.
       },
       bypass = false,
     },
+    edits = { route = "auto", review = false, max_wait = 3000,
+              write_commands = { ... } },  -- |conduit-edits|
     log_level = vim.log.levels.WARN,
   })
 <
                                                             *conduit-options*
 Agents ~
   `agents.{name}`         `{ cmd, args?, env?, options?, models?,
-                        mcp_servers?, session_meta? }`. `options` are session
+                        mcp_servers?, protocol?, session_meta? }`. `options` are session
                         options applied to every session, keyed by id or
                         category, e.g. `{ model = "opus", effort = "high" }`.
                         `models` picks a model per kind of request:
                         `{ inline = "haiku", project = "opus" }` (requests on
                         lines, and the |conduit-project| prompt). It wins over
                         `options.model`; `inline.options` wins over both.
+                        `protocol = 1` only speaks ACP v1 (by default conduit
+                        asks for v2 and falls back to v1).
                         `session_meta` is extra `_meta` for `session/new`.
 Inline ~
   `inline.agent`          Agent for requests (default: `default_agent`).
@@ -104,6 +111,16 @@ History ~
   `history.quickfix`      How `:Conduit history qf` opens the list:
                         "copen", false or a function
                         (|conduit-history-quickfix|).
+Edits ~
+  `edits.route`           "auto": agents that take conduit's tools edit
+                        through them, into buffers; "disk": they use their
+                        own (|conduit-edits|).
+  `edits.review`          Ask before each edit is applied.
+  `edits.max_wait`        Milliseconds an edit waits for you to leave insert
+                        mode in its buffer.
+  `edits.write_commands`  Lua patterns of commands that write files, refused
+                        while the agent has conduit's tools. Setting it
+                        replaces the default list.
 Sandbox ~
   See |conduit-sandbox|.
 
@@ -154,24 +171,24 @@ Select lines and run `:'<,'>Conduit` (or a <Plug> mapping). A floating prompt
 opens under the selection with `@` completion. A header row inside it (its
 'winbar') shows the model and effort, then the mode.
 
-  Auto    The agent decides: a change rewrites the lines in place as one
-          undoable change; a question opens the answer in the sidebar.
+  Auto    The agent decides: a change edits the lines in place (and any
+          other place it needs); a question opens the answer in the sidebar.
   Edit    Always rewrite. Start the prompt with `!`.
   Ask     Always answer. Start the prompt with `?`.
 
 In the prompt: <CR> sends, <S-CR> adds a line, <C-t> cycles the mode, <C-c>
 (insert) or `q` / <Esc> (normal) closes it. Set the model and effort with
 `:Conduit option`. While the agent works, a
-spinner and its name sit above the lines. Changes the request needs in other files are made by the
-agent's own tools and kept in the history (|conduit-changes|).
+spinner and its name sit above the lines. Changes the request needs in other
+files are made too, and kept in the history (|conduit-edits|).
 
                                                             *conduit-project*
 `:Conduit` without a range opens the project prompt: the same prompt, centred
 in the window it was run from (never wider than that window) over a darkened
 editor, with the same completion, header and modes. The request isn't about
 particular lines: the agent gets the current file attached and works on the
-whole project with its own tools. Its changes
-land in the files (|conduit-changes|) and its reply streams into the sidebar.
+whole project. Its changes land in your buffers (|conduit-edits|) and its
+reply streams into the sidebar.
 Ask mode (`?`) tells it not to change files. `ui.modal.width` (columns) and
 `ui.modal.height` (lines of text; it grows from `min` to `max` as you type)
 size the prompt; `ui.modal.backdrop` is how much of the editor shows through
@@ -375,8 +392,38 @@ autocmds showed the list, opens it per `history.quickfix`:
               `function() require("quicker").open({ focus = false }) end`.
   false       Only set the list.
 
+                                                              *conduit-edits*
+Agents normally change files on disk themselves, behind Neovim's back: an
+open buffer then has to be reloaded, and one with unsaved changes ends up out
+of step with its file. So when an agent can take an MCP server over the ACP
+connection (Claude Code can), conduit offers it its own `read`, `edit` and
+`write` tools and turns off Claude's Read, Edit, Write and NotebookEdit
+(`_meta.claudeCode.options.disallowedTools`).
+
+- `read` returns the file as you see it, unsaved changes included.
+- `edit` and `write` go into the file's buffer if you have it open: one undo
+  step, left unsaved for you to write. Files you don't have open are changed
+  on disk directly.
+- When the agent asks to make an edit, the lines it will replace are locked
+  (`ConduitEditLocked`), with the new text shown under them
+  (`ConduitEditPreview`, |conduit-highlights|). Typing in them does nothing,
+  and any other change to them (`dd`, `p`, `:s`, a formatter) is undone,
+  joined to that change's undo step. The lock goes when the edit lands.
+- If you're in insert mode in that buffer, the edit waits until you leave it,
+  at most `edits.max_wait` ms.
+- `edits.review = true` asks before each edit.
+- Inline requests use the same tool, so one request can change several places.
+- Shell commands that write files (`edits.write_commands`: `sed -i`, `tee`,
+  `patch`, `git apply`, ...) and redirections into the project are refused,
+  telling the agent to use the tools.
+
+Each edit is an `edit` entry in the history (|conduit-history|), revertible
+while the lines still hold it. `:checkhealth conduit` says how each agent
+edits.
+
                                                             *conduit-changes*
-Agents like Claude Code and Codex write files themselves. conduit keeps each
+Agents that don't take conduit's tools (Codex, older adapters), and every agent
+with `edits.route = "disk"`, write files themselves. conduit keeps each
 file's content from before the agent first touched it in a request, and
 records what changed as a `change` entry in the history (|conduit-history|),
 which `u` in the history list can revert. When the agent changes a file on
@@ -590,6 +637,9 @@ Highlight groups, all defined with `default` links:
   ConduitInlineSign     DiagnosticInfo  Sign column mark on those lines
   ConduitInlineStatus   Comment         Agent name above them
   ConduitInlineAdded    DiffAdd         Lines an inline edit just wrote
+  ConduitEditLocked     DiffChange      Lines a pending agent edit will replace
+  ConduitEditSign       DiagnosticWarn  Sign column mark on those lines
+  ConduitEditPreview    DiffAdd         The new text shown under them
   ConduitBackdrop       bg #000000      Backdrop behind the project prompt
   ConduitPromptHeader   ConduitNormal   The prompt's header row
   ConduitPromptInfo     ConduitMuted    Model, effort and mode in it

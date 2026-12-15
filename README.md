@@ -7,8 +7,10 @@ conduit keeps Neovim a text editor. There is no chat panel and no agent
 dashboard: you select some lines and say what you want, or run `:Conduit` to
 ask about the whole project.
 
-- **Changes land in the file.** If you asked for a change, the agent's rewrite
-  replaces the selection while you keep working.
+- **Changes land in your buffers.** The agent edits through Neovim, not
+  behind it: its changes go into the buffers you have open, undoable and
+  unsaved, while you keep working. The lines it's about to change are locked
+  until it does.
 - **Explanations open in a sidebar.** If you asked a question, the answer
   streams into a read-only split that never steals focus.
 - **Everything is kept.** Every answer (the whole conversation and the tools it
@@ -20,8 +22,10 @@ ask about the whole project.
 
 Neovim acts as the ACP **client**: conduit launches an agent (Claude Code,
 Gemini CLI, Codex, or any other ACP agent) as a subprocess and talks JSON-RPC to
-it over stdio. The agent reads and writes files **through your buffers**, so it
-sees unsaved changes and its edits land in buffers you can undo.
+it over stdio (ACP v2, or v1 for agents that only speak that). Agents that can
+(Claude Code) read and write files **through your buffers** with conduit's own
+tools, so they see unsaved changes and never change a file you're editing on
+disk (see [Agent edits](#agent-edits)).
 
 ## Requirements
 
@@ -63,9 +67,9 @@ Select some lines and press your inline key (or run `:'<,'>Conduit`). A small
 prompt opens under the selection with `@` completion. A muted header row inside
 it shows the model and effort the request will use, then the mode.
 
-- **Auto** (default): the agent decides. Ask for a change and the selection is
-  rewritten in place as one undoable change; ask a question and the answer
-  opens in the sidebar.
+- **Auto** (default): the agent decides. Ask for a change and the agent edits
+  the lines in place (and anything else the change needs); ask a question and
+  the answer opens in the sidebar.
 - **Edit** / **Ask** force one or the other. Cycle with `<C-t>`, or start the
   prompt with `!` (edit) or `?` (ask).
 
@@ -80,14 +84,10 @@ Run `:Conduit` (no range) for a request that isn't about particular lines,
 like a prompt in Claude Code. The same prompt opens centred in the window you
 ran it from (with splits, that split), over a darkened editor (`ui.modal`),
 with the same `@` and `/` completion, header and modes. The agent gets the
-current file attached and works on the whole project with its own tools:
-changes land in the files (reloaded in your buffers and kept in the history)
+current file attached and works on the whole project: its edits go into your
+buffers (see [Agent edits](#agent-edits)), every one is kept in the history,
 and its reply streams into the sidebar.
 **Ask** mode (`?`) tells it not to change any files.
-
-If the request needs changes to other files, the agent makes them with its own
-tools. Open buffers reload to show them (unless they have unsaved changes),
-and every change is kept in the history.
 
 | Command | Description |
 | --- | --- |
@@ -330,6 +330,38 @@ list, opens it per `history.quickfix`:
   `function() require("quicker").open({ focus = false }) end`.
 - `false`: only set the list.
 
+### Agent edits
+
+Agents normally change files on disk themselves, behind Neovim's back: an open
+buffer then has to be reloaded, and one with unsaved changes ends up out of step
+with its file. conduit avoids that by giving agents its own file tools.
+
+When the agent can take an MCP server over the ACP connection (Claude Code
+can), conduit offers it `read`, `edit` and `write`, and turns off Claude's own
+Read, Edit, Write and NotebookEdit for the session:
+
+- `read` returns the file as you see it, unsaved changes included.
+- `edit` and `write` go into the file's **buffer** if you have it open. The
+  change is one undo step and stays unsaved; you save it. Files you don't have
+  open are changed on disk directly, since nobody is editing them.
+- When the agent asks to make an edit, the lines it will replace are
+  **locked**: highlighted, with the new text shown under them. You can't type
+  in them, and any other change to them (`dd`, `p`, `:s`, a formatter) is
+  undone. Lines around them stay free. The lock goes when the edit lands.
+- An edit doesn't land in the middle of your typing: if you're in insert mode in
+  that buffer, it waits until you leave it (at most `edits.max_wait` ms).
+- `edits.review = true` asks you before each edit, with the new text shown.
+- Inline requests use the same tool, so one request can change several places.
+- Shell commands that write files (`sed -i`, `tee`, `patch`, `git apply`, a
+  redirection into the project, ...; `edits.write_commands`) are refused, with
+  a message telling the agent to use the tools instead.
+
+Every edit is an `edit` entry in the history, which you can revert while the
+lines still hold it. Agents that can't take conduit's tools (Codex, older
+adapters), or every agent with `edits.route = "disk"`, edit files themselves as
+before: conduit records each change and reloads the buffer, unless it has unsaved
+changes. `:checkhealth conduit` says which way each agent works.
+
 ### Sandbox
 
 conduit decides what the agent may do in three layers (`sandbox`):
@@ -346,10 +378,11 @@ conduit decides what the agent may do in three layers (`sandbox`):
    otherwise `default` (`"ask"`). Command substitution (`$(...)`, backticks,
    `<(...)`) always asks, and so do allowed commands that name a path outside
    the roots (`cat ~/.ssh/id_rsa`) or ACP terminals that set environment
-   variables. The policy answers both ACP terminal requests and the
-   permission requests of agents that run commands themselves (Claude Code's
-   Bash tool, Codex), so a denied command is refused without a prompt and an
-   allowed one runs without one. When it asks, the prompt says why.
+   variables. When the agent has conduit's file tools, commands that write
+   files are refused too (see [Agent edits](#agent-edits)). The policy
+   answers both ACP terminal requests and the permission requests of agents
+   that run commands themselves (Claude Code's Bash tool, Codex), so a denied
+   command is refused without a prompt and an allowed one runs without one. When it asks, the prompt says why.
 3. **Isolation.** Commands Neovim runs for the agent (ACP terminals) run in an
    OS sandbox: `sandbox-exec` on macOS, `bwrap` on Linux. They can write only
    to the roots, `isolation.writable` and temp dirs, and have no network unless
@@ -475,6 +508,7 @@ require("conduit").setup({
     -- Any agent: { cmd = "...", args = { ... }, env = { ... },
     --   options = { model = "...", effort = "high", mode = "default" },
     --   models = { inline = "...", project = "..." },  -- per kind of request
+    --   protocol = 1,             -- only ACP v1 (default: v2, falling back to v1)
     --   session_meta = { ... } }  -- extra `_meta` for session/new
   },
   ui = {
@@ -536,12 +570,18 @@ require("conduit").setup({
     },
     bypass = false,        -- allow the agent's bypass-permissions mode
   },
+  edits = {                -- see "Agent edits"
+    route = "auto",        -- "auto": conduit's tools when the agent takes them; "disk": the agent's own
+    review = false,        -- ask before each edit
+    max_wait = 3000,       -- ms an edit waits for you to leave insert mode in its buffer
+    write_commands = { "^sed.*%s%-%a*i", "^tee%f[%s%z]", "^patch%f[%s%z]", "^git%s+apply%f[%s%z]", ... },
+  },
   log_level = vim.log.levels.WARN,
 })
 ```
 
-`commands.allow` and `commands.deny` are Lua patterns; setting either replaces
-the default list rather than merging with it. `:Conduit model`, `effort`, `mode`
+`commands.allow`, `commands.deny` and `edits.write_commands` are Lua patterns;
+setting one replaces the default list rather than merging with it. `:Conduit model`, `effort`, `mode`
 and `option` change `inline.options` for the rest of the session.
 
 Each agent can use a different model for requests on lines (`inline`) and for
