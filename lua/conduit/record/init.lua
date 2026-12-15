@@ -14,6 +14,8 @@ return {
     location_label = format.location_label,
     entry_markdown = format.entry_markdown,
     qf_items = format.qf_items,
+    entry_summary = format.entry_summary,
+    entry_label = format.entry_label,
     in_scope = scope.in_scope,
     default_scope = scope.default_scope,
     entries_in_scope = scope.entries_in_scope,

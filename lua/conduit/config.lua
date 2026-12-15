@@ -51,9 +51,26 @@ M.version = "0.2.0"
 ---@field options table<string, string>
 ---@field mcp_servers boolean
 
+---One entry for a `history.picker` function.
+---@class conduit.HistoryItem
+---@field entry conduit.HistoryEntry
+---@field text string One-line label (kind, where, what, outcome, age)
+---@field preview string The entry as markdown, as the sidebar shows it
+---@field filename string Absolute path ("" for unnamed buffers)
+---@field lnum integer
+---@field end_lnum integer
+
+---What a `history.picker` function gets besides the items.
+---@class conduit.HistoryPickerCtx
+---@field scope conduit.HistoryScope
+---@field file string The buffer's file
+---@field actions conduit.HistoryActions Each takes an entry (`item.entry`)
+
 ---@class conduit.HistoryConfig
 ---@field enabled boolean
 ---@field max_entries integer
+---@field picker "float"|"select"|fun(items: conduit.HistoryItem[], ctx: conduit.HistoryPickerCtx) How `:Conduit history` lists entries
+---@field quickfix "copen"|false|fun(title: string) How `:Conduit history qf` opens the list it sets
 
 ---@class conduit.CommandPolicy
 ---@field default "ask"|"allow"|"deny" For commands no rule matches
@@ -141,7 +158,16 @@ M.defaults = {
         mcp_servers = false,
     },
     -- Every answer, edit and agent change, per project, in stdpath("state")/conduit/history.
-    history = { enabled = true, max_entries = 1000 },
+    history = {
+        enabled = true,
+        max_entries = 1000,
+        -- How :Conduit history lists entries: "float" (conduit's list), "select"
+        -- (vim.ui.select: telescope, fzf-lua, snacks, ...) or fun(items, ctx).
+        picker = "float",
+        -- How :Conduit history qf opens the list: "copen", false (only set it)
+        -- or fun(title). QuickFixCmdPost fires first either way.
+        quickfix = "copen",
+    },
     -- MCP servers for every session, by name; the agent runs them, not conduit (see :h conduit-mcp).
     mcp_servers = {},
     -- `@` mention and `/` command completion in prompts, through your own completion engine.

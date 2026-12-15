@@ -80,7 +80,7 @@ function M.history(opts)
         local view = require("conduit.history.view")
         return view.open_qf(view.entries_in_scope(history.load(), vim.api.nvim_buf_get_name(0), opts.scope))
     end
-    require("conduit.ui.history_float").open({ scope = opts.scope })
+    require("conduit.history.pick").open({ scope = opts.scope })
 end
 
 ---Pick or set a session option for inline requests, e.g. `M.option("model", "opus")`.

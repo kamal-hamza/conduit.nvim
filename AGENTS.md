@@ -124,6 +124,10 @@ lua/conduit/
     init.lua            Per-project history (JSONL): store and record entries
     revert.lua          Undo an edit or change while the file still holds it
     view.lua            Labels, markdown for the sidebar, scopes, quickfix, jumping
+    actions.lua         What can be done with an entry (show, jump, follow up, re-run,
+                        revert, delete), shared by every picker
+    pick.lua            `history.picker`: conduit's float, vim.ui.select or the user's
+                        function (items + actions)
   health.lua            :checkhealth conduit
   log.lua               File log + vim.notify
   ui/sidebar.lua        The answer sidebar: read-only split, never takes focus
@@ -262,6 +266,12 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   so `TextChangedI` fires once and blink sees only the last character: a
   trigger character like `@` is missed. Send keys one at a time when checking
   completion by hand.
+- **Lists go to the user's tools.** The history list goes through
+  `history.picker` (`history/pick.lua`), never straight to
+  `ui/history_float.lua`; keys that open it (`gh`) call `pick.open`. Quickfix
+  lists fire `QuickFixCmdPost` (pattern `conduit`) and open with a plain
+  `:copen` unless the user's autocmds already showed them; never add split
+  modifiers or set `quickfixtextfunc` (quicker and bqf draw through it).
 - **Fast-event callbacks.** `vim.system` stdout/exit callbacks run in a luv
   fast context. Everything they do goes through `vim.schedule`.
 - **ACP packages.** `@zed-industries/*` adapters are deprecated in favour of

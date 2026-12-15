@@ -5,12 +5,9 @@
 local component = require("conduit.ui.component")
 local help_float = require("conduit.ui.help_float")
 local history = require("conduit.history")
+local history_actions = require("conduit.history.actions")
 local history_model = require("conduit.model").history
-local history_revert = require("conduit.history.revert")
-local history_view = require("conduit.history.view")
 local hl = require("conduit.ui.hl")
-local inline = require("conduit.inline")
-local sidebar = require("conduit.ui.sidebar")
 local surface = require("conduit.ui.surface")
 
 local M = {}
@@ -161,35 +158,6 @@ local function open_view(model, origin)
     return { model = model, buf = buf, win = win }
 end
 
----The default actions: show, jump, follow up, re-run, revert, delete.
----@param origin integer
----@return conduit.HistoryActions
-function M.actions(origin)
-    return {
-        show = function(entry)
-            sidebar.show({ entry = entry })
-        end,
-        jump = function(entry)
-            history_view.jump_to_entry(entry, origin)
-        end,
-        follow_up = function(entry)
-            inline.follow_up_entry(entry)
-        end,
-        rerun = function(entry)
-            history_view.jump_to_entry(entry, origin)
-            local buf = vim.api.nvim_win_get_buf(origin)
-            local last = math.min(entry.line2, vim.api.nvim_buf_line_count(buf))
-            inline.request(math.min(entry.line1, last), last, entry.prompt, entry.kind == "edit" and "edit" or "ask")
-        end,
-        revert = function(entry)
-            return history_revert.revert_entry(entry)
-        end,
-        delete = function(entry)
-            history.delete_entry(entry.id)
-        end,
-    }
-end
-
 ---Open the list for the current buffer (or the project when it has no entries).
 ---@param opts? { scope?: "buffer"|"project" }
 ---@return conduit.HistoryView
@@ -200,7 +168,7 @@ function M.open(opts)
         entries = history.load(),
         file = vim.api.nvim_buf_get_name(0),
         scope = opts and opts.scope,
-        actions = M.actions(origin),
+        actions = history_actions.new(origin),
     })
     return open_view(model, origin)
 end

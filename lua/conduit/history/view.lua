@@ -54,11 +54,31 @@ M.in_scope = record.in_scope
 M.default_scope = record.default_scope
 M.entries_in_scope = record.entries_in_scope
 
----Send entries to the quickfix list.
+M.QF_TITLE = "conduit history"
+
+---Send entries to the quickfix list, then open it the user's way: fire
+---QuickFixCmdPost (pattern `conduit`, like `:make` and `:grep` do), so
+---`cwindow`-style autocmds run, and if none of them showed the list, open it
+---per `history.quickfix`. A plain `:copen`, so the user's own quickfix
+---window (quicker, bqf, trouble's replacement) and its placement apply.
 ---@param entries conduit.HistoryEntry[]
 function M.open_qf(entries)
-    vim.fn.setqflist({}, " ", { title = "conduit history", items = record.qf_items(entries) })
-    vim.cmd("botright copen")
+    vim.fn.setqflist({}, " ", { title = M.QF_TITLE, items = record.qf_items(entries) })
+    vim.api.nvim_exec_autocmds("QuickFixCmdPost", { pattern = "conduit", modeline = false })
+    if vim.fn.getqflist({ winid = 0 }).winid ~= 0 then
+        return
+    end
+    local open = require("conduit.config").options.history.quickfix
+    if open == false then
+        return
+    elseif type(open) == "function" then
+        local ok, err = pcall(open, M.QF_TITLE)
+        if not ok then
+            require("conduit.log").warn("history.quickfix failed: " .. tostring(err))
+        end
+        return
+    end
+    vim.cmd("copen")
 end
 
 return M

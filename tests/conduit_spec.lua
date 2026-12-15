@@ -2312,6 +2312,154 @@ test("history: the list shows every kind and opens entries in the sidebar", func
     vim.cmd("silent! %bwipeout!")
 end)
 
+---Run `fn` with `history.<key>` set to `value`, warnings captured.
+---@param key "picker"|"quickfix"
+---@param value any
+---@param fn fun()
+---@return string[] warnings
+local function with_history_option(key, value, fn)
+    local options = require("conduit.config").options
+    local old, level = options.history[key], options.log_level
+    options.history[key] = value
+    options.log_level = vim.log.levels.WARN
+    local ok, msgs = pcall(capture_notify, fn)
+    options.history[key], options.log_level = old, level
+    assert(ok, msgs)
+    return msgs
+end
+
+---One answer entry for the current file ("explain this"), the sidebar reset.
+---@return string path
+local function history_with_answer()
+    reset_sidebar()
+    clear_history()
+    local path = temp_file({ "old" })
+    vim.cmd.edit(path)
+    wait_turn(assert(conduit.inline(1, 1, "explain this")))
+    reset_sidebar()
+    vim.cmd.edit(path)
+    return path
+end
+
+test("history: picker = select lists entries through vim.ui.select, also from the sidebar's gh", function()
+    history_with_answer()
+    local select = vim.ui.select
+    local calls = {} ---@type { items: conduit.HistoryItem[], opts: table, on_choice: function }[]
+    vim.ui.select = function(items, opts, on_choice)
+        calls[#calls + 1] = { items = items, opts = opts, on_choice = on_choice }
+    end
+    local ok, err = pcall(with_history_option, "picker", "select", function()
+        conduit.history()
+        assert(#calls == 1, "vim.ui.select wasn't used")
+        local label = calls[1].opts.format_item(calls[1].items[1])
+        assert(label:find("^answer ") and label:find("explain this", 1, true), label)
+        assert(calls[1].opts.kind == "conduit_history")
+        calls[1].on_choice(calls[1].items[1])
+        local sidebar = require("conduit.ui.sidebar")
+        assert(sidebar.is_open() and sidebar.source.entry and sidebar.source.entry.prompt == "explain this")
+        press(assert(sidebar.buf), "gh")
+        assert(#calls == 2, "the sidebar's gh didn't go through history.picker")
+    end)
+    vim.ui.select = select
+    assert(ok, err)
+    reset_sidebar()
+    vim.cmd("silent! %bwipeout!")
+end)
+
+test("history: a picker function gets items and actions; one that fails falls back to the list", function()
+    local path = history_with_answer()
+    local got ---@type { items: conduit.HistoryItem[], ctx: conduit.HistoryPickerCtx }?
+    with_history_option("picker", function(items, ctx)
+        got = { items = items, ctx = ctx }
+    end, function()
+        conduit.history()
+    end)
+    assert(got and #got.items == 1, vim.inspect(got and got.items))
+    local item = got.items[1]
+    assert(item.filename == path and item.lnum == 1 and item.end_lnum == 1, vim.inspect(item))
+    assert(item.text:find("explain this", 1, true) and item.preview:find("**explain this**", 1, true), item.preview)
+    assert(got.ctx.scope == "buffer" and got.ctx.file == path)
+    for _, name in ipairs({ "show", "jump", "follow_up", "rerun", "revert", "delete" }) do
+        assert(type(got.ctx.actions[name]) == "function", name)
+    end
+    got.ctx.actions.delete(item.entry)
+    assert(#history_entries() == 0, "delete didn't remove the entry")
+
+    local warnings = with_history_option("picker", function()
+        error("boom")
+    end, function()
+        conduit.history()
+    end)
+    assert(vim.bo.filetype == "conduit_history", "conduit's list didn't open")
+    assert(warnings[1] and warnings[1]:find("history.picker failed", 1, true), vim.inspect(warnings))
+    vim.cmd("close")
+    vim.cmd("silent! %bwipeout!")
+end)
+
+test("history: qf fires QuickFixCmdPost and opens the list the user's way", function()
+    history_with_answer()
+    local fired, opened = 0, {} ---@type integer, string[]
+    local group = vim.api.nvim_create_augroup("conduit_test_qf", {})
+    vim.api.nvim_create_autocmd("QuickFixCmdPost", {
+        group = group,
+        pattern = "conduit",
+        callback = function()
+            fired = fired + 1
+        end,
+    })
+    local function qf_win()
+        return vim.fn.getqflist({ winid = 0 }).winid
+    end
+
+    -- Default: a plain :copen.
+    conduit.history({ qf = true })
+    assert(fired == 1, "QuickFixCmdPost didn't fire")
+    assert(vim.fn.getqflist({ title = 0 }).title == "conduit history")
+    assert(qf_win() ~= 0, "the list didn't open")
+    vim.cmd("cclose")
+
+    -- A function opens it instead; false only sets it.
+    with_history_option("quickfix", function(title)
+        opened[#opened + 1] = title
+    end, function()
+        conduit.history({ qf = true })
+    end)
+    assert(vim.deep_equal(opened, { "conduit history" }) and qf_win() == 0, vim.inspect(opened))
+    with_history_option("quickfix", false, function()
+        conduit.history({ qf = true })
+    end)
+    assert(qf_win() == 0 and #vim.fn.getqflist() == 1)
+
+    -- A QuickFixCmdPost autocmd that shows the list: conduit doesn't open it again.
+    vim.api.nvim_create_autocmd("QuickFixCmdPost", { group = group, pattern = "[^l]*", command = "cwindow" })
+    with_history_option("quickfix", function(title)
+        opened[#opened + 1] = title
+    end, function()
+        conduit.history({ qf = true })
+    end)
+    assert(qf_win() ~= 0 and #opened == 1, "opened twice")
+    vim.cmd("cclose")
+    vim.api.nvim_del_augroup_by_id(group)
+
+    -- The user's quickfixtextfunc (quicker, bqf) draws the list.
+    local qftf = vim.o.quickfixtextfunc
+    _G.conduit_test_qftf = function(info)
+        local out = {}
+        for i = info.start_idx, info.end_idx do
+            out[#out + 1] = "custom " .. i
+        end
+        return out
+    end
+    vim.o.quickfixtextfunc = "v:lua.conduit_test_qftf"
+    conduit.history({ qf = true })
+    local lines = vim.api.nvim_buf_get_lines(vim.fn.getqflist({ qfbufnr = 0 }).qfbufnr, 0, -1, false)
+    vim.o.quickfixtextfunc = qftf
+    _G.conduit_test_qftf = nil
+    assert(vim.deep_equal(lines, { "custom 1" }), vim.inspect(lines))
+    vim.cmd("cclose")
+    vim.cmd("silent! %bwipeout!")
+end)
+
 -- Sandbox -------------------------------------------------------------------
 
 local sandbox_commands = require("conduit.sandbox.commands")

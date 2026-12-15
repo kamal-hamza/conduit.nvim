@@ -107,6 +107,16 @@ function M.check()
     end
 
     vim.health.info("History: " .. history.file_path())
+    local hcfg = options.history
+    local function how(v, names)
+        return type(v) == "function" and "a function" or names[v] or ("unknown %q"):format(tostring(v))
+    end
+    vim.health.info(
+        ("History list: %s; quickfix: %s"):format(
+            how(hcfg.picker, { float = "conduit's float", select = "vim.ui.select" }),
+            how(hcfg.quickfix, { copen = ":copen", [false] = "set only (your QuickFixCmdPost autocmds open it)" })
+        )
+    )
     vim.health.info("Log file: " .. log.path)
 
     vim.health.start("conduit.nvim: sandbox")

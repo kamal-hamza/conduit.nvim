@@ -1,4 +1,6 @@
 --- History entries as text: labels, markdown and quickfix items.
+local text = require("conduit.text")
+
 local M = {}
 
 ---@param path string
@@ -18,6 +20,33 @@ function M.location_label(entry, display)
         return name
     end
     return ("%s:%d-%d"):format(name, entry.line1, entry.line2)
+end
+
+---What an entry was about, in one line: its prompt's first line, and for
+---changes whether the file was created, deleted or changed.
+---@param entry conduit.HistoryEntry
+---@return string
+function M.entry_summary(entry)
+    local prompt = (entry.prompt:gsub("\n.*", ""))
+    if entry.kind == "change" then
+        local what = entry.created and "created" or entry.deleted_file and "deleted" or "changed"
+        return prompt ~= "" and ("%s · %s"):format(what, prompt) or what
+    end
+    return prompt
+end
+
+---An entry as one line of plain text, for pickers (`vim.ui.select` and the
+---like): kind, where, what, outcome and age.
+---@param entry conduit.HistoryEntry
+---@param now integer Unix time
+---@param display? fun(path: string): string
+---@return string
+function M.entry_label(entry, now, display)
+    local name = entry.file ~= "" and (display or as_is)(entry.file) or "[No Name]"
+    local where = (entry.kind == "change" or entry.project) and name or ("%s:%d"):format(name, entry.line1 or 1)
+    local outcome = entry.outcome and entry.outcome ~= "pending" and (" (%s)"):format(entry.outcome) or ""
+    local age = text.age(math.floor(math.max(0, now - entry.time)))
+    return ("%-6s %s  %s%s · %s"):format(entry.kind, where, M.entry_summary(entry), outcome, age)
 end
 
 ---@param entry conduit.HistoryEntry
