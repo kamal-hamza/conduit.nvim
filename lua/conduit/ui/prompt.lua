@@ -211,7 +211,7 @@ function M.open(opts)
             -- Stay centred as it grows.
             vim.api.nvim_win_set_config(win, vim.tbl_extend("force", modal_config(height), { height = height }))
         else
-            vim.api.nvim_win_set_height(win, height)
+            vim.api.nvim_win_set_config(win, { height = height })
         end
     end
     if opts.modal then

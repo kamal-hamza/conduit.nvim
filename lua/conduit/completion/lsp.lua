@@ -2,6 +2,7 @@
 --- (`@` mentions, `/` commands), so any engine that reads Neovim's LSP client
 --- (blink.cmp, nvim-cmp with cmp-nvim-lsp, mini.completion, vim.lsp.completion)
 --- shows conduit's items with the user's own look and keys.
+local fs = require("conduit.fs")
 local input = require("conduit.input")
 
 local M = {}
@@ -11,7 +12,7 @@ M.NAME = "conduit"
 -- Re-open the menu after accepting a directory, to keep going inside it.
 M.COMPLETE_COMMAND = "conduit.complete"
 
-local to_buf = vim.uri and vim.uri.to_buf or vim.uri_to_bufnr
+local to_buf = fs.uri_to_buf
 
 ---@type table<string, fun(params: table): any>
 local handlers = {
@@ -54,9 +55,17 @@ local handlers = {
 
 local next_id = 0
 
+---What `vim.lsp.start` needs from the client object its `cmd` returns (named
+---`vim.lsp.rpc.PublicClient` in Neovim 0.11, `vim.lsp.rpc.Client` later).
+---@class conduit.LspServer
+---@field request fun(method: string, params: table?, callback: fun(err?: table, result: any), notify_reply_callback?: fun(id: integer)): boolean, integer?
+---@field notify fun(method: string, params: any): boolean
+---@field is_closing fun(): boolean
+---@field terminate fun()
+
 ---The server, as the client object `vim.lsp.start` takes for `cmd`.
 ---@param dispatchers vim.lsp.rpc.Dispatchers
----@return vim.lsp.rpc.PublicClient
+---@return conduit.LspServer
 local function server(dispatchers)
     local closing = false
     return {

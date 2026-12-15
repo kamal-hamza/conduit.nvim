@@ -114,7 +114,10 @@ function M.pick_engine(configured, loaded)
             end
             return "lsp", "builtin"
         end
-        return configured
+        if configured == "coc" or configured == "native" then
+            return configured
+        end
+        return false
     end
     if loaded.coc then
         return "coc"

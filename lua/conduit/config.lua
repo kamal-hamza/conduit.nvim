@@ -24,13 +24,16 @@ M.version = "0.2.0"
 ---@field exclusive boolean
 ---@field accept? fun(): boolean
 
+---A float border, as `nvim_open_win` takes it.
+---@alias conduit.Border ""|"none"|"single"|"double"|"rounded"|"solid"|"shadow"|"bold"|string[]
+
 ---@class conduit.UiConfig
 ---@field icons boolean|"nerd"
 ---@field spinner string[]
 ---@field inline { width: { min: integer, max: integer } }
 ---@field modal { width: { min: integer, max: integer }, height: { min: integer, max: integer }, backdrop: integer|false }
 ---@field sidebar { width: number, position: "right"|"left" }
----@field border? string|string[]
+---@field border? conduit.Border
 ---@field components table<string, fun(props: table, builtin: fun(props: table): table): table>
 
 ---@class conduit.InlineConfig

@@ -88,7 +88,7 @@ function Rpc:notify(method, params)
 end
 
 function Rpc:_on_stdout(data)
-    local lines
+    local lines ---@type string[]
     lines, self.buf = acp.jsonrpc.take_lines(self.buf .. data)
     for _, line in ipairs(lines) do
         local msg = acp.jsonrpc.decode(line)

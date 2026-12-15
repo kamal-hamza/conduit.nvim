@@ -126,7 +126,7 @@ function M.prompt_border(modal)
     local backdrop = config.options.ui.modal.backdrop
     if modal and bg and backdrop ~= false then
         local shade = vim.api.nvim_get_hl(0, { name = "ConduitBackdrop", link = false }).bg or 0
-        bg = model.blend(shade, bg, math.max(0, math.min(100, tonumber(backdrop) or 60)))
+        bg = model.blend(shade, bg, math.floor(math.max(0, math.min(100, tonumber(backdrop) or 60))))
     end
     vim.api.nvim_set_hl(0, name, {
         fg = border.fg,
@@ -142,7 +142,7 @@ local NO_TITLE = { [""] = true, none = true, shadow = true }
 
 ---Border for floats with a title (prompts, pickers): `ui.border` when set, else
 ---the user's 'winborder', else rounded.
----@return string|string[]|nil
+---@return conduit.Border?
 function M.border()
     local border = config.options.ui.border
     if border then
@@ -152,7 +152,7 @@ function M.border()
 end
 
 ---Border for content floats (history list, help): none unless `ui.border` is set.
----@return string|string[]
+---@return conduit.Border
 function M.content_border()
     return config.options.ui.border or "none"
 end

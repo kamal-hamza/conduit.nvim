@@ -101,7 +101,7 @@ define({
             { where .. "  ", "ConduitContext" },
             { prompt, p.cursor and "ConduitPickerCursor" or nil },
             { outcome, "ConduitMuted" },
-            { "  " .. format_age(math.max(0, p.now - e.time)), "ConduitMuted" },
+            { "  " .. format_age(math.floor(math.max(0, p.now - e.time))), "ConduitMuted" },
         }
     end,
 })

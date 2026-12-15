@@ -2,6 +2,23 @@
 --- over the disk so agents see (and edit) what the user sees.
 local M = {}
 
+-- Neovim 0.12 moved `vim.uri_from_fname` & co. to `vim.uri.from_fname` and
+-- deprecated the old names; 0.11's `vim.uri` only has the old ones.
+-- Typed loosely: the fields depend on the version.
+local uri = require("vim.uri") --[[@as any]]
+
+---`file://` URI of a path.
+---@type fun(path: string): string
+M.uri_from_fname = uri.from_fname or uri.uri_from_fname
+
+---URI of a buffer (by its name).
+---@type fun(buf: integer): string
+M.uri_from_buf = uri.from_buf or uri.uri_from_bufnr
+
+---The buffer for a URI, created if needed.
+---@type fun(uri: string): integer
+M.uri_to_buf = uri.to_buf or uri.uri_to_bufnr
+
 ---Normalized path with symlinks resolved: Neovim names buffers by their real
 ---path, while agents may send one through a symlink (e.g. macOS's /var). A
 ---path that doesn't exist yet resolves through its nearest existing parent, so

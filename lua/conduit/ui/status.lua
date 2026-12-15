@@ -61,7 +61,7 @@ M.parse_usage = acp.usage.parse
 ---Status of session `sid` on `agent` (or of the agent alone, before a session).
 ---@param agent conduit.Agent
 ---@param sid? string
----@param state? string Overrides the state ("working", "loading", ...)
+---@param state? "not started"|"loading"|"working"|"ready"|"disconnected" Overrides the state
 ---@return conduit.StatusInfo
 function M.session_status(agent, sid, state)
     local opts = sid and agent:get_options(sid) or {}

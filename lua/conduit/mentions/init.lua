@@ -44,7 +44,7 @@ function M.parse_mentions(text, root)
                 end
                 break
             end
-            local expanded = name:gsub("^~", vim.env.HOME)
+            local expanded = name:gsub("^~", vim.env.HOME or "~")
             local abs = vim.startswith(expanded, "/") and expanded or vim.fs.joinpath(root, expanded)
             abs = vim.fs.normalize(abs)
             local stat = vim.uv.fs_stat(abs)
@@ -127,7 +127,7 @@ local function mention_block(mention, caps, ctx, warnings)
     if not abs or not rel then
         return nil
     end
-    local uri = vim.uri_from_fname(abs)
+    local uri = fs.uri_from_fname(abs)
     local link = { type = "resource_link", uri = uri, name = rel }
     local mime = not mention.dir and M.image_mime(abs)
     if mime then

@@ -26,7 +26,8 @@ require("conduit.history").dir = vim.fn.tempname() .. "/history"
 ---@field text string
 ---@field tools table<string, table>
 ---@field terminals conduit.Terminal[]
----@field decisions table<string, string>
+---@field decisions table<string, conduit.Decision|string>
+---@field cwd string
 ---@field history { role: string, text: string }[]
 ---@field exited? integer
 ---@field err? string
@@ -446,8 +447,8 @@ test("inline: rewrites the selected lines", function()
         -1,
         { details = true }
     )
-    assert(#flash == 1 and flash[1][2] == 1 and flash[1][4].end_row == 2, vim.inspect(flash))
-    assert(flash[1][4].line_hl_group == "ConduitInlineAdded")
+    local mark = assert(#flash == 1 and flash[1][2] == 1 and flash[1][4], vim.inspect(flash))
+    assert(mark.end_row == 2 and mark.line_hl_group == "ConduitInlineAdded", vim.inspect(mark))
     vim.cmd("bwipeout!")
 end)
 
@@ -471,7 +472,7 @@ test("mentions: embeds content when supported, links otherwise", function()
     local links = mentions.prompt_blocks("@a.lua", { info = {} }, { root = root })
     local link = assert(links[2])
     assert(link.type == "resource_link" and link.name == "a.lua")
-    assert(link.uri == vim.uri_from_fname(root .. "/a.lua"))
+    assert(link.uri == require("conduit.fs").uri_from_fname(root .. "/a.lua"))
 end)
 
 test("mentions: images become image blocks when the agent accepts them", function()
@@ -487,7 +488,7 @@ test("mentions: images become image blocks when the agent accepts them", functio
     local png = blocks[2]
     assert(png.type == "image" and png.mimeType == "image/png", vim.inspect(png))
     assert(vim.base64.decode(png.data) == PNG)
-    assert(png.uri == vim.uri_from_fname(root .. "/shot.png"))
+    assert(png.uri == require("conduit.fs").uri_from_fname(root .. "/shot.png"))
     assert(blocks[3].type == "image" and blocks[3].mimeType == "image/jpeg", vim.inspect(blocks[3]))
 end)
 
@@ -838,11 +839,11 @@ test("mcp: accepts a list and per-agent overrides", function()
         name = "fake",
         spec = { cmd = "fake", mcp_servers = { two = false, four = { command = "sh", args = { "x" } } } },
     }
-    local names = vim.tbl_map(function(s)
+    local servers = vim.tbl_map(function(s)
         return s.name
     end, require("conduit.mcp").session_servers(agent))
     config.mcp_servers = {}
-    assert(vim.deep_equal(names, { "four", "one" }), vim.inspect(names))
+    assert(vim.deep_equal(servers, { "four", "one" }), vim.inspect(servers))
 end)
 
 test("mcp: skips servers it can't send, warning once each", function()
@@ -1185,9 +1186,11 @@ test("inline: agents.<name>.models picks the model for inline and project reques
     assert(model_of(job) == "smart")
     reset_sidebar()
     -- The prompts' titles show the model each request will use.
-    assert(require("conduit.options").find_option(inline.options_for_new_request(agent), "model").current == "fast")
+    assert(
+        assert(require("conduit.options").find_option(inline.options_for_new_request(agent), "model")).current == "fast"
+    )
     local project_opts = inline.options_for_new_request(agent, "project")
-    assert(require("conduit.options").find_option(project_opts, "model").current == "smart")
+    assert(assert(require("conduit.options").find_option(project_opts, "model")).current == "smart")
     -- A model picked with :Conduit model (inline.options) wins over both.
     local config = require("conduit.config").options
     config.inline.options.model = "fast"
@@ -1271,7 +1274,7 @@ test("changes: fs/write_text_file edits are recorded", function()
         send(session(), "edit " .. path)
     end)
     local entry = assert(history_entries()[1])
-    assert(entry.kind == "change" and entry.diff:find("+HELLO", 1, true), vim.inspect(entry))
+    assert(entry.kind == "change" and assert(entry.diff):find("+HELLO", 1, true), vim.inspect(entry))
     changes_cleanup()
 end)
 
@@ -1306,7 +1309,7 @@ test("changes: edits to a file in one turn make one entry", function()
     edit("t1", "two")
     edit("t2", "three")
     local entries = history_entries()
-    assert(#entries == 1 and entries[1].diff:find("-one\n+three", 1, true), vim.inspect(entries))
+    assert(#entries == 1 and assert(entries[1].diff):find("-one\n+three", 1, true), vim.inspect(entries))
     -- The next turn starts a new entry.
     changes.on_turn_done(handler)
     edit("t3", "four")
@@ -1598,7 +1601,7 @@ test("prompt: :Conduit opens a centred modal over a darkened editor", function()
     -- Never wider than the split, even below `ui.modal.width.min`.
     assert(cfg.width <= vim.api.nvim_win_get_width(right) - 2, vim.inspect(cfg))
     -- Resizing the split re-centres it.
-    vim.api.nvim_win_set_width(right, 30)
+    vim.api.nvim_win_set_config(right, { width = 30 })
     vim.api.nvim_exec_autocmds("WinResized", {})
     cfg = vim.api.nvim_win_get_config(0)
     place = require("conduit.ui.hl").modal_placement(7, right)
@@ -1629,7 +1632,7 @@ end)
 
 test("prompt: borders take the background around the prompt", function()
     local hl = require("conduit.ui.hl")
-    local saved = vim.api.nvim_get_hl(0, { name = "Normal" })
+    local saved = vim.api.nvim_get_hl(0, { name = "Normal" }) --[[@as vim.api.keyset.highlight]]
     vim.api.nvim_set_hl(0, "Normal", { fg = 0xffffff, bg = 0x646464 })
     vim.api.nvim_set_hl(0, "ConduitBorder", { fg = 0xabcdef, bg = 0x010101 })
     -- Inline: the editor's background, the border's colour.
@@ -1658,7 +1661,8 @@ test("prompt: project requests attach the file and answer in the sidebar", funct
         details = true,
     })
     for _, m in ipairs(marks) do
-        assert(not m[4].line_hl_group and not m[4].virt_lines, vim.inspect(marks))
+        local d = assert(m[4])
+        assert(not d.line_hl_group and not d.virt_lines, vim.inspect(marks))
     end
     local sidebar = require("conduit.ui.sidebar")
     assert(sidebar.is_open() and sidebar.source.job == job)
@@ -1791,7 +1795,7 @@ test("history: answers keep the conversation and the tools the agent ran", funct
     assert(job.text:find("chose allow", 1, true), job.text)
     local entry = assert(history_entries()[1])
     assert(entry.kind == "answer" and entry.prompt == "run it" and entry.file == vim.api.nvim_buf_get_name(0))
-    assert(entry.text:find("chose allow", 1, true), entry.text)
+    assert(assert(entry.text):find("chose allow", 1, true), entry.text)
     assert(entry.turns and #entry.turns == 2 and entry.turns[1].text == "run it", vim.inspect(entry.turns))
     local tool = assert(entry.tools and entry.tools[1])
     assert(tool.kind == "execute" and tool.decision == "allow" and tool.status == "completed", vim.inspect(tool))
@@ -2030,7 +2034,7 @@ test("sandbox: terminal commands are refused, asked about or run by the policy",
     end, function()
         s, r = run_term({ command = "echo", args = { "hi" } }, {})
     end)
-    assert(prompts[1]:find("mock wants to run `echo hi`", 1, true), prompts[1])
+    assert(assert(prompts[1]):find("mock wants to run `echo hi`", 1, true), prompts[1])
     assert(r.create.code == -32603, "declined: " .. vim.inspect(r))
     with_select(function(items)
         return items[1]
@@ -2058,16 +2062,17 @@ test("sandbox: sessions route the agent's own commands back through the policy",
         wait_for(function()
             return done
         end, "session")
-        return assert(result)._meta.sessionMeta
+        local got = assert(result) ---@type table
+        return got._meta.sessionMeta
     end
     local m = meta()
-    local options = m.claudeCode.options
+    local options = m.claudeCode.options ---@type table
     assert(vim.deep_equal(options.settings.permissions.ask, { "Bash" }), vim.inspect(m))
     assert(
         options.settings.sandbox.enabled == true and options.allowDangerouslySkipPermissions == false,
         vim.inspect(m)
     )
-    local root = require("conduit.fs").canonical_path(config.sandbox.roots[1])
+    local root = require("conduit.fs").canonical_path(assert(config.sandbox.roots[1]))
     assert(m.additionalRoots and m.additionalRoots[1] == root, vim.inspect(m))
 
     -- Per-agent session_meta merges over it; the sandbox off sends nothing.
@@ -2318,13 +2323,15 @@ local function idle_server()
 end
 
 ---The conduit language server's client on `buf`, once attached.
+---@param buf integer
+---@return vim.lsp.Client
 local function conduit_client(buf)
-    local client
+    local client ---@type vim.lsp.Client?
     wait_for(function()
         client = vim.lsp.get_clients({ bufnr = buf, name = "conduit" })[1]
         return client ~= nil
     end, "conduit language server attached")
-    return client
+    return assert(client)
 end
 
 local function stop_conduit_server()
@@ -2352,10 +2359,11 @@ test("completion: conduit's language server answers engines that read LSP, alone
 
     vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "hi @lua/cond" })
     local res = vim.lsp.buf_request_sync(buf, "textDocument/completion", {
-        textDocument = { uri = vim.uri_from_bufnr(buf) },
+        textDocument = { uri = require("conduit.fs").uri_from_buf(buf) },
         position = { line = 0, character = 12 },
     }, 2000)
-    local result = assert(res and res[client.id] and res[client.id].result, vim.inspect(res))
+    local reply = assert(res and res[client.id], vim.inspect(res))
+    local result = assert(reply.result, vim.inspect(res)) ---@type table
     assert(result.isIncomplete and result.items[1].label == "lua/conduit/", vim.inspect(result.items[1]))
     local resolved = client:request_sync("completionItem/resolve", result.items[1], 2000, buf)
     assert(resolved and resolved.result.documentation, vim.inspect(resolved))
@@ -2376,7 +2384,7 @@ test("completion: conduit's language server answers engines that read LSP, alone
     assert(vim.lsp.buf_is_attached(buf, client.id))
 
     vim.api.nvim_win_close(win, true)
-    vim.lsp.get_client_by_id(other):stop(true)
+    assert(vim.lsp.get_client_by_id(other)):stop(true)
     stop_conduit_server()
     cfg.engine = "auto"
 end)
@@ -2425,7 +2433,7 @@ test("completion: with blink.cmp, <CR> accepts its item and its other sources st
 
     -- Settings the user made for the prompt filetype are kept.
     blink_cfg.sources.per_filetype.conduit_input = { "lsp", "buffer" }
-    engines.consumers.blink.exclusive(0)
+    assert(engines.consumers.blink.exclusive)(0)
     assert(#blink_cfg.sources.per_filetype.conduit_input == 2)
     package.loaded["blink.cmp"] = nil
     package.loaded["blink.cmp.config"] = nil
@@ -2433,7 +2441,7 @@ test("completion: with blink.cmp, <CR> accepts its item and its other sources st
 end)
 
 test("completion: nvim-cmp without cmp-nvim-lsp gets conduit's own source", function()
-    local registered, filetypes = {}, {}
+    local registered, filetypes = {}, {} ---@type table<string, any>, table<string, any>
     package.loaded["cmp"] = {
         register_source = function(name, source)
             registered[name] = source
