@@ -218,11 +218,32 @@ directories and open buffers.
 | `@diff` | Uncommitted changes (`git diff HEAD`) |
 
 Absolute and `~/` paths work too. Mentions that don't match anything are left as
-plain text. With [blink.cmp](https://github.com/saghen/blink.cmp) loaded,
-conduit registers a `conduit` source for its prompt automatically; otherwise it
-uses the native completion popup (`mentions.completion`). Agents that don't
-accept embedded context get links instead; files over 256 KB and binary files
-are always links.
+plain text. Agents that don't accept embedded context get links instead; files
+over 256 KB and binary files are always links.
+
+### Completion
+
+`@` and `/` completion goes through the completion engine you already use,
+so it looks and behaves like the rest of your completion (icons, layout,
+documentation window, keys). There's nothing to configure:
+
+| Engine | How conduit's items reach it |
+| --- | --- |
+| [blink.cmp](https://github.com/saghen/blink.cmp), [nvim-cmp](https://github.com/hrsh7th/nvim-cmp) (with cmp-nvim-lsp), [mini.completion](https://github.com/echasnovski/mini.nvim), `vim.lsp.completion` | A tiny language server inside Neovim, attached to the prompt only |
+| nvim-cmp without cmp-nvim-lsp | A `conduit` cmp source |
+| [coc.nvim](https://github.com/neoclide/coc.nvim) | A `conduit` coc source |
+| none | conduit's own popup |
+
+In the prompt you get only conduit's items (`completion.exclusive`): your
+engine's buffer words, paths and snippets, and other language servers that
+attach to every buffer, stay out of it. Settings you made yourself for the
+`conduit_input` filetype (blink's `sources.per_filetype`, `cmp.setup.filetype`)
+are kept. `<CR>` accepts the selected item while the menu is open, and sends
+the prompt otherwise. `:checkhealth conduit` shows which engine is used.
+
+The language server is called `conduit`, so your `LspAttach` autocommands and
+statusline see it while the prompt is focused. To use the built-in
+`vim.lsp.completion` with no plugin, set `completion.engine = "lsp"`.
 
 ### Slash commands
 
@@ -265,7 +286,11 @@ require("conduit").setup({
   },
   history = { enabled = true, max_entries = 1000 },
   mcp_servers = {},
-  mentions = { completion = "auto" },  -- "auto" | "blink" | "native"
+  completion = {
+    engine = "auto",       -- "auto" | "lsp" | "coc" | "native" | false
+    exclusive = true,      -- only conduit's items in the prompt
+    accept = nil,          -- fun(): boolean, <CR> for an engine conduit doesn't know
+  },
   terminal = {
     enabled = true,                -- let agents run commands through Neovim (ACP terminals)
     output_limit = 1024 * 1024,    -- bytes of output kept per command

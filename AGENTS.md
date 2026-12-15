@@ -22,7 +22,8 @@ agent may touch and which commands it may run. Keep new features inside that
 shape; don't grow a chat back.
 
 Pure Lua, no build step, no runtime dependencies. Requires Neovim >= 0.11.
-blink.cmp and markview.nvim are optional integrations.
+Completion engines (blink.cmp, nvim-cmp, mini.completion, coc.nvim) and markview.nvim
+are optional integrations.
 
 ## Commands
 
@@ -73,7 +74,8 @@ lua/conduit/
                         payloads, session messages, display terminals, JSON-RPC framing
   policy/               [pure] Sandbox decisions (paths, commands, terminals, tool calls,
                         modes, session _meta) against a conduit.PolicyCtx
-  input/                [pure] Prompt text: @ mention tokens, / commands, ?/! prefix, ranking
+  input/                [pure] Prompt text: @ mention tokens, / commands, ?/! prefix, ranking,
+                        completion items (LSP form) and picking the engine
   prompt/               [pure] What's sent for an inline request; edit-or-answer, replacements
   record/               [pure] History entries: merging, building, labels, markdown, scopes,
                         quickfix items
@@ -101,9 +103,15 @@ lua/conduit/
   mentions/
     init.lua            @ mentions → ACP content blocks (files, dirs, images, specials)
     specials.lua        @buffer, @selection, @diagnostics, @quickfix, @diff
-    completion.lua      @ and / completion (blink.cmp or the native popup), ranking
+    completion.lua      @ candidates: project files, open buffers, specials (ranked by `input`)
   commands.lua          / agent commands: per-buffer sources, items, input-hint ghost text
-  blink.lua             blink.cmp source for @ mentions and / commands
+  completion/           @ and / completion in prompts, through the user's own engine
+    init.lua            Items at the cursor (LSP CompletionItems from `input`), resolve, accept
+    engines.lua         Which engine (auto-detected), <CR> accept, re-show, exclusive mode
+    lsp.lua             In-process language server for blink, nvim-cmp, mini, vim.lsp.completion
+    cmp.lua             nvim-cmp source, when cmp-nvim-lsp isn't installed
+    coc.lua             coc.nvim source (called from autoload/coc/source/conduit.vim)
+    native.lua          conduit's own popup (vim.fn.complete) when there's no engine
   inline/
     init.lua            Inline and project requests (the only entry points): start,
                         follow-ups, options
@@ -214,10 +222,29 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   for code paths that never load that module.
 - **markview** ignores `nofile` buffers, so `ui/render.lua` attaches it
   explicitly and re-renders (debounced) after programmatic edits.
-- **blink.cmp** starts a new completion context at non-keyword characters (`/`,
-  `.`), which hides the menu when the user has `menu.auto_show = false`.
-  `mentions.attach_completion` re-shows it (deferred) while a mention is being typed.
-  Floating prompts must accept blink's menu on `<CR>` before submitting.
+- **Completion engines.** Don't write a source per engine: the items come
+  from `input` as LSP CompletionItems and `completion/lsp.lua` serves them, so
+  anything that reads Neovim's LSP client shows them with the user's own
+  look. Only engines with their own client (coc) or none get an adapter.
+  Ranges are byte columns (`positionEncoding = "utf-8"`), and the textEdit
+  replaces everything after `@`/`/`, so engines' keyword rules don't matter.
+  Prompt buffers are named `conduit://prompt/N`: unnamed buffers all share the
+  URI `file://`. `<CR>` asks the engine whether its menu is open
+  (`engines.accept`) before sending.
+- **Engine quirks, checked against the real plugins.** cmp-nvim-lsp only
+  looks for servers on InsertEnter, so the server answers `initialize`
+  synchronously and is attached before the prompt enters insert mode. cmp
+  keeps a source's old items when it answers with none, so `engines.nothing`
+  closes its menu. mini.completion and the built-in client use `noselect`:
+  accepting feeds `<C-n><C-y>` when nothing is selected. coc ignores `nofile`
+  buffers unless `b:coc_force_attach` is set, filters with
+  `b:coc_disabled_sources`, and opens its menu at the default float zindex, so
+  the prompt sits just under it (48). coc places its menu one row too high in a
+  window with a winbar (its bug), so it covers the prompt's line.
+- **Typing in tmux.** `tmux send-keys 'abc'` arrives as one burst of typeahead,
+  so `TextChangedI` fires once and blink sees only the last character: a
+  trigger character like `@` is missed. Send keys one at a time when checking
+  completion by hand.
 - **Fast-event callbacks.** `vim.system` stdout/exit callbacks run in a luv
   fast context. Everything they do goes through `vim.schedule`.
 - **ACP packages.** `@zed-industries/*` adapters are deprecated in favour of
