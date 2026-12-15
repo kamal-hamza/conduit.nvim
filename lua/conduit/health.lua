@@ -22,6 +22,8 @@ function M.check()
         vim.health.warn("treesitter `markdown` parser not found: answers in the sidebar won't be highlighted")
     end
 
+    vim.health.info("completion: " .. require("conduit.completion").describe())
+
     local options = config.options
     vim.health.start("conduit.nvim: agents")
     for name, spec in vim.spairs(options.agents) do
