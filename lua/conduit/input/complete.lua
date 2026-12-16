@@ -42,21 +42,43 @@ function M.range(row, target, col)
     return { start = { line = row, character = target.start }, ["end"] = { line = row, character = col } }
 end
 
+---`word` with the letters that match `query` (in order, ignoring case) written
+---as typed, so engines that filter case-sensitively (the built-in client,
+---matchfuzzy with a capital) keep what conduit matched without case. `word`
+---as is when `query` isn't in it.
+---@param word string
+---@param query string
+---@return string
+function M.filter_text(word, query)
+    local out, pos = {}, 1
+    for i = 1, #query do
+        local c = query:sub(i, i)
+        local at = word:lower():find(c:lower(), pos, true)
+        if not at then
+            return word
+        end
+        table.insert(out, word:sub(pos, at - 1) .. c)
+        pos = at + 1
+    end
+    return table.concat(out) .. word:sub(pos)
+end
+
 ---An `@` completion as an LSP CompletionItem. Files and specials get a trailing
 ---space, so the cursor leaves the mention and it shows as a chip at once.
 ---Directories carry a command instead, so the menu opens again inside them.
 ---@param item conduit.MentionItem
 ---@param index integer Position in conduit's ranking, kept among equally good fuzzy matches
 ---@param range table lsp.Range
+---@param query? string What's typed after `@`
 ---@return table lsp.CompletionItem
-function M.mention_item(item, index, range)
+function M.mention_item(item, index, range, query)
     local dir = item.kind == "dir"
     return {
         label = item.word,
         kind = M.KINDS[item.kind],
         detail = item.detail,
         labelDetails = item.detail and { description = item.detail } or nil,
-        filterText = item.word,
+        filterText = M.filter_text(item.word, query or ""),
         sortText = ("%04d"):format(index),
         textEdit = { newText = dir and item.word or item.word .. " ", range = range },
         command = dir and { title = "complete inside", command = "conduit.complete" } or nil,
@@ -69,15 +91,16 @@ end
 ---@param cmd conduit.Command
 ---@param index integer
 ---@param range table lsp.Range
+---@param query? string What's typed after `/`
 ---@return table lsp.CompletionItem
-function M.command_item(cmd, index, range)
+function M.command_item(cmd, index, range, query)
     local hint = commands.input_hint(cmd)
     return {
         label = "/" .. cmd.name,
         labelDetails = hint and { description = hint } or nil,
         detail = type(cmd.description) == "string" and cmd.description or nil,
         kind = M.KINDS.command,
-        filterText = cmd.name,
+        filterText = M.filter_text(cmd.name, query or ""),
         sortText = ("%04d"):format(index),
         textEdit = { newText = cmd.name .. (hint and " " or ""), range = range },
         documentation = { kind = "markdown", value = commands.command_doc(cmd) },

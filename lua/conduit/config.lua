@@ -223,8 +223,10 @@ M.defaults = {
         outside = "deny",
         -- Each part of a command line (split at `&&`, `|`, `;`, ...) is matched on its own.
         commands = {
-            default = "ask",
-            -- Read-only commands that run without asking.
+            -- Commands run without asking unless `deny` matches them (or they use
+            -- command substitution, set variables or read outside the roots).
+            default = "allow",
+            -- Commands that run without asking whatever `default` says.
             allow = {
                 "^ls%f[%s%z]",
                 "^pwd$",

@@ -64,7 +64,7 @@ See https://agentclientprotocol.com for the protocol.
       enabled = true,
       roots = {},
       outside = "deny",
-      commands = { default = "ask", allow = { ... }, deny = { ... } },
+      commands = { default = "allow", allow = { ... }, deny = { ... } },
       isolation = {
         enabled = true, network = false, writable = {},
         env = "inherit", unavailable = "ask",
@@ -187,8 +187,10 @@ files are made too, and kept in the history (|conduit-edits|).
 in the window it was run from (never wider than that window) over a darkened
 editor, with the same completion, header and modes. The request isn't about
 particular lines: the agent gets the current file attached and works on the
-whole project. Its changes land in your buffers (|conduit-edits|) and its
-reply streams into the sidebar.
+whole project. Its changes land in your buffers (|conduit-edits|). Its reply
+goes to the sidebar without opening it: a message says when the agent is done,
+and `:Conduit answer` shows the reply (it streams there live if the sidebar is
+already open).
 Ask mode (`?`) tells it not to change files. `ui.modal.width` (columns) and
 `ui.modal.height` (lines of text; it grows from `min` to `max` as you type)
 size the prompt; `ui.modal.backdrop` is how much of the editor shows through
@@ -449,8 +451,8 @@ A command line is split at `&&`, `||`, `;`, `|`, `&` and newlines, wrappers
 (`env`, `command`, `exec`, `nohup`, `time`, `nice`, `xargs`, `timeout`) and
 leading `VAR=value` assignments are looked through, and each part is matched
 against `sandbox.commands` (Lua patterns): refused if any part matches `deny`,
-run without asking if every part matches `allow`, otherwise `default` ("ask",
-"allow" or "deny"). Command substitution (`$(...)`, backticks, `<(...)`)
+run without asking if every part matches `allow`, otherwise `default` ("allow",
+the default, "ask" or "deny"). Command substitution (`$(...)`, backticks, `<(...)`)
 always asks, and so do allowed commands that name a path outside the roots
 (`cat ~/.ssh/id_rsa`) and ACP terminals that set environment variables. The
 default `deny` list also refuses flags that make allowed commands run programs
@@ -508,7 +510,8 @@ Type `@` in the prompt to attach context:
   @diff           Uncommitted changes (`git diff HEAD`)
 
                                                       *conduit-mention-files*
-The menu fuzzy-matches project files, then directories and open buffers.
+The menu fuzzy-matches project files, then directories and open buffers,
+ignoring case (so do `/` commands).
 `completion.files` says where the files come from:
 
   source = "auto"   git in a repository (tracked and untracked files,

@@ -2087,14 +2087,19 @@ test("prompt: borders take the background around the prompt", function()
     vim.api.nvim_set_hl(0, "ConduitBorder", { link = "FloatBorder", default = true })
 end)
 
-test("prompt: project requests attach the file and answer in the sidebar", function()
+test("prompt: project requests attach the file and answer in the sidebar, unopened", function()
     reset_sidebar()
     clear_history()
     local buf = inline_buf()
     local win = vim.api.nvim_get_current_win()
-    local job = assert(conduit.prompt("!uppercase everything"))
-    assert(job.project and job.mode == "edit")
-    -- Nothing decorates the buffer; the sidebar shows progress from the start.
+    local job
+    local done = capture_notify(function()
+        job = assert(conduit.prompt("!uppercase everything"))
+        assert(job.project and job.mode == "edit")
+        wait_turn(job)
+    end)
+    assert(table.concat(done, "\n"):find("is done", 1, true), vim.inspect(done))
+    -- Nothing decorates the buffer, and the sidebar doesn't open: it holds the reply for `:Conduit answer`.
     local marks = vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("conduit.inline"), 0, -1, {
         details = true,
     })
@@ -2103,9 +2108,10 @@ test("prompt: project requests attach the file and answer in the sidebar", funct
         assert(not d.line_hl_group and not d.virt_lines, vim.inspect(marks))
     end
     local sidebar = require("conduit.ui.sidebar")
-    assert(sidebar.is_open() and sidebar.source.job == job)
-    wait_turn(job)
+    assert(not sidebar.is_open() and sidebar.source.job == job)
     assert(job.kind == "answer" and vim.api.nvim_get_current_win() == win)
+    sidebar.toggle()
+    assert(sidebar.is_open() and sidebar.source.job == job and vim.api.nvim_get_current_win() == win)
     local text = sidebar_text()
     assert(text:find("Make the changes the request below asks for", 1, true), text)
     assert(text:find("Request: uppercase everything", 1, true), text)

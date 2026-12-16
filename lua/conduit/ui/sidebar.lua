@@ -248,8 +248,10 @@ end
 
 ---Show a live request or a history entry. The previous request, if it's done,
 ---is closed (its session ends; it stays in the history).
+---With `open = false` the window isn't opened for it: the source is only drawn
+---if the sidebar is already open, and `:Conduit answer` shows it later.
 ---@param source conduit.SidebarSource
----@param opts? { focus?: boolean }
+---@param opts? { focus?: boolean, open?: boolean }
 function M.show(source, opts)
     local prev = M.source.job
     M.source = source
@@ -262,6 +264,9 @@ function M.show(source, opts)
         end
     end
     ensure_buf()
+    if opts and opts.open == false and not M.is_open() then
+        return M.render_text()
+    end
     open_win()
     M.render_text()
     if opts and opts.focus and M.win then

@@ -32,11 +32,11 @@ function M.items(buf, row, col)
     local out = {} ---@type table[]
     if target.kind == "command" then
         for i, cmd in ipairs(commands.matching_commands(buf, target.query)) do
-            table.insert(out, input.command_completion(cmd, i, range))
+            table.insert(out, input.command_completion(cmd, i, range, target.query))
         end
     else
         for i, item in ipairs(mention_items.completion_items(target.query)) do
-            table.insert(out, input.mention_completion(item, i, range))
+            table.insert(out, input.mention_completion(item, i, range, target.query))
         end
     end
     -- The query holds `/` and `.`, and conduit ranks the whole path: ask again per keystroke.

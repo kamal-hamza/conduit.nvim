@@ -47,6 +47,9 @@ test("input: prefixes and commands", function()
     end
     local matched = input.matching_commands(list, "rev", fuzzy)
     assert(#matched == 2 and matched[1].name == "review" and matched[2].name == "preview")
+    -- Case is ignored: the fuzzy matcher gets the query lowercased.
+    matched = input.matching_commands(list, "REV", fuzzy)
+    assert(#matched == 2 and matched[1].name == "review" and matched[2].name == "preview")
     assert(input.find_command(list, "compact") == list[1])
 end)
 
@@ -70,6 +73,10 @@ test("input: completion items rank prefixes, then names, dirs and buffers first"
     local items = input.completion_items("ma", src)
     assert(items[1].word == "main.lua" and items[1].kind == "buffer" and items[2].word == "lua/main.lua")
     assert(input.completion_items("im", src)[1].detail == "image")
+    -- Case is ignored for files, buffers and specials alike.
+    items = input.completion_items("MA", src)
+    assert(items[1].word == "main.lua" and items[2].word == "lua/main.lua", vim.inspect(items))
+    assert(input.completion_items("BUF", src)[1].word == "buffer")
 end)
 
 test("input: completion targets, LSP items and engines", function()
@@ -90,6 +97,11 @@ test("input: completion targets, LSP items and engines", function()
     assert(special.textEdit.newText == "diff ", vim.inspect(special.textEdit))
     local cmd = input.command_completion({ name = "review", input = { hint = "what" } }, 1, range)
     assert(cmd.label == "/review" and cmd.textEdit.newText == "review ", vim.inspect(cmd))
+    -- filterText carries the case typed, so case-sensitive engines keep the item.
+    assert(input.mention_completion({ word = "README.md", kind = "file" }, 1, range, "read").filterText == "readME.md")
+    assert(input.command_completion({ name = "review" }, 1, range, "Rev").filterText == "Review")
+    assert(input.completion_filter_text("lua/Foo.lua", "lfo") == "lua/foo.lua")
+    assert(input.completion_filter_text("main.lua", "xyz") == "main.lua")
 
     assert(input.file_preview("a\nb\nc", "lua", 2) == "```lua\na\nb\n```")
     assert(input.file_preview("bin\0ary", "", 2) == nil)

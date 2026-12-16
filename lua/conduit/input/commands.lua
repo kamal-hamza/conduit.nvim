@@ -83,7 +83,7 @@ function M.find_command(list, name)
 end
 
 ---Commands matching `query`, best first: prefix matches in the agent's order,
----then other fuzzy matches.
+---then other fuzzy matches, ignoring case.
 ---@param list conduit.Command[]
 ---@param query string
 ---@param fuzzy fun(list: conduit.Command[], query: string): conduit.Command[] Fuzzy match on `name`
@@ -103,7 +103,7 @@ function M.matching_commands(list, query, fuzzy)
     local rest = vim.tbl_filter(function(cmd)
         return not seen[cmd.name]
     end, list)
-    vim.list_extend(out, fuzzy(rest, query))
+    vim.list_extend(out, fuzzy(rest, q))
     return out
 end
 

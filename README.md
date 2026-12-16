@@ -86,7 +86,9 @@ ran it from (with splits, that split), over a darkened editor (`ui.modal`),
 with the same `@` and `/` completion, header and modes. The agent gets the
 current file attached and works on the whole project: its edits go into your
 buffers (see [Agent edits](#agent-edits)), every one is kept in the history,
-and its reply streams into the sidebar.
+and its reply goes to the sidebar without opening it: a message says when the
+agent is done, and `:Conduit answer` shows the reply (it streams there live if
+the sidebar is already open).
 **Ask** mode (`?`) tells it not to change any files.
 
 | Command | Description |
@@ -375,7 +377,7 @@ conduit decides what the agent may do in three layers (`sandbox`):
    `|` and newlines, wrappers like `env`, `nohup` and `timeout` are looked
    through, and each part is matched against `sandbox.commands`: refused if any
    part matches `deny`, run without asking if every part matches `allow`,
-   otherwise `default` (`"ask"`). Command substitution (`$(...)`, backticks,
+   otherwise `default` (`"allow"`: run without asking). Command substitution (`$(...)`, backticks,
    `<(...)`) always asks, and so do allowed commands that name a path outside
    the roots (`cat ~/.ssh/id_rsa`) or ACP terminals that set environment
    variables. When the agent has conduit's file tools, commands that write
@@ -412,7 +414,8 @@ get past a pattern. OS isolation is the boundary. `:Conduit sandbox` and
 ### `@` mentions
 
 Type `@` in the prompt to attach context. A completion menu fuzzy-matches
-project paths, then directories and open buffers. The file list comes from
+project paths, then directories and open buffers, ignoring case (so do `/`
+commands). The file list comes from
 `completion.files.source`: by default git (tracked and untracked files,
 respecting `.gitignore`) in a repository, else `fd`, else `rg --files`, else a
 directory walk (depth 6, skipping dot-directories and `node_modules`). Set it
@@ -557,7 +560,7 @@ require("conduit").setup({
     roots = {},            -- directories besides the working directory
     outside = "deny",      -- "deny" | "ask"
     commands = {
-      default = "ask",     -- "ask" | "allow" | "deny"
+      default = "allow",   -- "ask" | "allow" | "deny"
       allow = { "^ls%f[%s%z]", "^cat%f[%s%z]", "^rg%f[%s%z]", "^git status%f[%s%z]", "^git diff%f[%s%z]", ... },
       deny = { "^sudo%f[%s%z]", "^rm%s.*%-%a*[rR]%a*f", "^git push%s.*%-%-force", "^git reset%s+%-%-hard", "^sh$", ... },
     },

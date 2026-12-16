@@ -174,9 +174,11 @@ function Job:_detect_reply_kind()
 end
 
 ---The reply is an explanation: show it in the sidebar, without taking focus.
+---Project requests (`:Conduit`) don't open the sidebar; they show in it only
+---when it's already open, and `:Conduit answer` reads them.
 function Job:_show_answer()
     self.kind = "answer"
-    sidebar.show({ job = self })
+    sidebar.show({ job = self }, { open = not self.project or self.prior ~= "" })
 end
 
 ---The window showing the code, if any.
@@ -329,6 +331,14 @@ function Job:_on_turn_done(err)
         self:_set_phase(nil)
         self:_clear_progress()
         history.record_answer(self)
+        if self.project and not (sidebar.is_open() and sidebar.source.job == self) then
+            -- Nothing else shows that a project request ended.
+            local what = err and ("failed: " .. err) or "is done"
+            vim.notify(
+                ("[conduit] %s %s (:Conduit answer shows the reply)"):format(self.agent.name, what),
+                err and vim.log.levels.WARN or vim.log.levels.INFO
+            )
+        end
         if self.detached then
             return self:close()
         end

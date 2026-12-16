@@ -30,6 +30,7 @@ return {
     completion_range = complete.range,
     mention_completion = complete.mention_item,
     command_completion = complete.command_item,
+    completion_filter_text = complete.filter_text,
     file_preview = complete.file_preview,
     pick_engine = complete.pick_engine,
     file_source = files.file_source,

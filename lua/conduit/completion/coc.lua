@@ -40,6 +40,8 @@ function M.complete(opt)
         local doc = item.documentation and item.documentation.value
         return {
             word = item.textEdit.newText,
+            -- What's typed, in the case typed: coc's filter cares about case.
+            filterText = item.filterText,
             abbr = item.label,
             kind = KIND_NAMES[item.kind],
             menu = item.labelDetails and item.labelDetails.description,

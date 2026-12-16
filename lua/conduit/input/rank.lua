@@ -38,7 +38,8 @@ end
 ---Completion items for an `@` mention being typed: specials that start with
 ---`query`, then paths. With nothing typed, open buffers then top-level
 ---directories; otherwise fuzzy matches ranked by path prefix, then file name
----prefix, then the rest, with directories and buffers first in each.
+---prefix, then the rest, with directories and buffers first in each. Case is
+---ignored throughout.
 ---@param query string
 ---@param src conduit.CompletionSources
 ---@return conduit.MentionItem[]
@@ -49,7 +50,7 @@ function M.completion_items(query, src)
     local names = vim.tbl_keys(src.specials)
     table.sort(names)
     for _, name in ipairs(names) do
-        if vim.startswith(name, q) then
+        if vim.startswith(name:lower(), q) then
             table.insert(out, { word = name, kind = "special", detail = src.specials[name] })
         end
     end
@@ -82,7 +83,8 @@ function M.completion_items(query, src)
     end
 
     local all = vim.list_extend(vim.list_extend({}, src.dirs), src.files)
-    local matched = src.fuzzy(all, query, src.max * 3)
+    -- Lowercase: matchfuzzy is case-sensitive once the query has a capital.
+    local matched = src.fuzzy(all, q, src.max * 3)
     local ranked = {}
     for i, rel in ipairs(matched) do
         local lower = rel:lower()
