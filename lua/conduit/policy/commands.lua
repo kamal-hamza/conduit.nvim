@@ -51,6 +51,21 @@ function M.check_command(command, ctx)
             return "deny", ("`%s` is blocked by sandbox.commands.deny"):format(part)
         end
     end
+    if ctx.writes then
+        for _, part in ipairs(split.parts) do
+            if first_matching_pattern(part, ctx.writes) then
+                return "deny", ("`%s` writes files: change files with the edit or write tool instead"):format(part)
+            end
+        end
+        for _, target in ipairs(split.redirects) do
+            if not HARMLESS[target] and paths.is_inside(ctx, target) then
+                return "deny",
+                    ("the command writes %s: change files with the edit or write tool instead"):format(
+                        ctx.display(ctx.resolve(target, ctx.cwd))
+                    )
+            end
+        end
+    end
     for _, target in ipairs(split.redirects) do
         if not HARMLESS[target] then
             local decision, reason = paths.check_paths({ target }, ctx)

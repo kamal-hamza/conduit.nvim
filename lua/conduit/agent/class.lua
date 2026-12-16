@@ -35,6 +35,16 @@ local acp = require("conduit.acp")
 ---display terminals it reports, kept (with their output) until their session closes
 ---@field terminal_count integer
 ---@field waiting fun(err: string?)[] Callbacks waiting for `start` to finish
+---@field version? integer The ACP version the agent speaks (1 or 2), once started
+---@field seen_tools table<string, table<string, true>> Tool call ids reported per session (v2 has no `tool_call`)
+---@field turns table<string, conduit.Turn> v2 turns in flight, by session id
+
+---A v2 turn: `session/prompt` answers at once, the turn ends with a `state_update`.
+---@class conduit.Turn
+---@field finish fun(err: string?, result: table?)
+---@field accepted? boolean `session/prompt` answered
+---@field running? boolean The session went `running` after the prompt was sent
+---@field ended? { result: table, err?: string } It went idle before `session/prompt` answered
 local Agent = {}
 Agent.__index = Agent
 

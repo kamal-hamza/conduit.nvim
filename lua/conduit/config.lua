@@ -12,6 +12,8 @@ M.version = "0.2.0"
 ---project requests (`:Conduit`), over `options.model`
 ---@field mcp_servers? conduit.McpServers MCP servers for this agent, replacing global ones of the
 ---same name; `false` leaves a global server out
+---@field protocol? 1|2 ACP version to ask for; by default v2, falling back to v1 when the agent
+---only speaks that. 1 skips asking for v2.
 ---@field session_meta? table Extra `_meta` for `session/new`, merged over what the sandbox sends
 ---(e.g. `{ claudeCode = { options = { ... } } }` for Claude's adapter)
 
@@ -72,6 +74,14 @@ M.version = "0.2.0"
 ---@field picker "float"|"select"|fun(items: conduit.HistoryItem[], ctx: conduit.HistoryPickerCtx) How `:Conduit history` lists entries
 ---@field quickfix "copen"|false|fun(title: string) How `:Conduit history qf` opens the list it sets
 
+---@class conduit.EditsConfig
+---@field route "auto"|"disk" "auto": agents that support it edit through conduit's tools, into
+---buffers; "disk": they use their own tools, which change files on disk
+---@field review boolean Ask before each edit is applied
+---@field max_wait integer Milliseconds an edit waits for you to leave insert mode in its buffer
+---@field write_commands string[] Lua patterns of commands that write files, refused for agents
+---that have conduit's tools (as are redirections into the project)
+
 ---@class conduit.CommandPolicy
 ---@field default "ask"|"allow"|"deny" For commands no rule matches
 ---@field allow string[] Lua patterns; a command runs without asking when every part matches one
@@ -103,6 +113,7 @@ M.version = "0.2.0"
 ---@field mentions? { completion?: string } Deprecated: `completion.engine`
 ---@field terminal conduit.TerminalConfig
 ---@field sandbox conduit.SandboxConfig
+---@field edits conduit.EditsConfig
 ---@field log_level integer
 M.defaults = {
     default_agent = "claude",
@@ -263,6 +274,37 @@ M.defaults = {
         },
         bypass = false,
     },
+    -- How the agent changes files. With "auto", agents that can (Claude) get conduit's own
+    -- read/edit/write tools instead of theirs: edits go into the buffers you have open (locked
+    -- while pending, saved by you) and straight to disk for files you don't.
+    edits = {
+        route = "auto",
+        -- Ask before each edit is applied, with the new text shown under the lines.
+        review = false,
+        -- How long an edit waits for you to leave insert mode in its buffer, in ms.
+        max_wait = 3000,
+        -- Commands that change files in place, refused while the agent has conduit's tools,
+        -- so its edits can't go around them (redirections into the project are too). Matched
+        -- against each part of a command line, like sandbox.commands.
+        write_commands = {
+            "^sed.*%s%-%a*i",
+            "^sed.*%s%-%-in%-place",
+            "^perl.*%s%-%a*i",
+            "^ruby.*%s%-%a*i",
+            "^g?awk%s.*inplace",
+            "^tee%f[%s%z]",
+            "^patch%f[%s%z]",
+            "^ed%f[%s%z]",
+            "^ex%f[%s%z]",
+            "^truncate%f[%s%z]",
+            "^dd%s.*of=",
+            "^git%s+apply%f[%s%z]",
+            "^git%s+checkout%s.*%-%-",
+            "^git%s+restore%f[%s%z]",
+            "^git%s+stash%s+pop%f[%s%z]",
+            "^git%s+stash%s+apply%f[%s%z]",
+        },
+    },
     log_level = vim.log.levels.WARN,
 }
 
@@ -278,6 +320,9 @@ function M.setup(opts)
         if cmds and cmds[key] then
             M.options.sandbox.commands[key] = vim.deepcopy(cmds[key])
         end
+    end
+    if opts and opts.edits and opts.edits.write_commands then
+        M.options.edits.write_commands = vim.deepcopy(opts.edits.write_commands)
     end
 end
 

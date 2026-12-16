@@ -49,8 +49,8 @@ argument (a path resolver, a display function, a fuzzy matcher). That makes
 them easy to read and to test with plain tables (`tests/unit/`). Each
 directory's `init.lua` lists what it offers; the work is in the files next to it.
 
-`text`, `diff`, `shell`, `acp`, `policy`, `input`, `prompt`, `record` and
-`model` are pure. The rest of the code gathers what they need (config, roots,
+`text`, `diff`, `shell`, `acp`, `policy`, `input`, `prompt`, `record`, `edits`
+and `model` are pure. The rest of the code gathers what they need (config, roots,
 buffer lines) and applies their results, e.g. `sandbox.paths.ctx()` builds the
 context every `policy` decision takes. When you add logic that doesn't need the
 editor, put it in one of these, with a unit test, and keep the caller thin.
@@ -72,7 +72,11 @@ lua/conduit/
   diff/                 [pure] Unified diffs, undoing an agent's reported edits
   shell/                [pure] Split command lines, tool/terminal argv, quoting, bwrap/sandbox-exec
   acp/                  [pure] Protocol as data: options, usage, tool calls, permissions, MCP
-                        payloads, session messages, display terminals, JSON-RPC framing
+                        payloads, session messages, display terminals, JSON-RPC framing,
+                        the client-hosted MCP server (mcp_server: MCP-over-ACP, MCP 2026-07-28)
+                        and ACP v2 read into the v1 shapes the rest uses (v2)
+  edits/                [pure] conduit's file tools for the agent (definitions, names, inputs),
+                        text replacements (edit's old_string/new_string), lock arithmetic
   policy/               [pure] Sandbox decisions (paths, commands, terminals, tool calls,
                         modes, session _meta) against a conduit.PolicyCtx
   input/                [pure] Prompt text: @ mention tokens and spans, / commands, ?/! prefix, ranking,
@@ -87,13 +91,18 @@ lua/conduit/
     class.lua           The class table and types the other files add methods to
     init.lua            Process start, initialize, auth, sessions, prompts, notifications
     options.lua         Session options: store, apply defaults, set (through the sandbox)
-    requests.lua        Agent→client fs/* and request_permission, through the sandbox
+    requests.lua        Agent→client fs/*, mcp/message and request_permission, through the sandbox
     terminals.lua       terminal/* requests and display terminals from tool call _meta
   sandbox/              Applies `policy` with the current config and roots
     init.lua            Permission requests (tool calls), session _meta, bypass guard, describe
     paths.lua           enabled(), roots, ctx() for the policy, is_inside_roots, check_paths
     commands.lua        check_command / check_terminal with the current context
     isolation.lua       Which OS sandbox exists, writable dirs, wrapping, the command environment
+  tools/                conduit's MCP server on the ACP connection: the agent's read/edit/write
+    init.lua            mcp/message, the session's server entry and _meta, permission requests
+                        for its tools (claim the lines, or review)
+    files.lua           The tools at work: buffers for open files, disk for the rest; claims,
+                        waiting out insert mode, history entries
   options.lua           Picking a session option with vim.ui.select (parsing is `acp.options`)
   fs.lua                fs/read_text_file, fs/write_text_file, current_text (buffers first)
   changes.lua           The agent's own file edits: snapshot before, record the diff in the
@@ -147,6 +156,8 @@ lua/conduit/
   ui/hl.lua             Highlight groups (re-applied on ColorScheme), borders, key hints
   ui/spinner.lua        Animated progress indicator (uv timer)
   ui/permission.lua     Permission requests via vim.ui.select (with the sandbox's reason)
+  ui/lock.lua           Read-only line ranges: InsertCharPre stops typing, on_lines changes that
+                        touch a lock are undone exactly from a shadow of the buffer
   ui/markdown.lua       The sidebar as a markdown buffer: filetype set in its window, TextChanged
                         after writes, attaching plugins that skip nofile buffers (GATES)
 tests/
@@ -170,6 +181,19 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   reply is an edit (`<replace>` + fenced block + `</replace>`) or an answer.
   Edits are applied when the turn ends; answers stream into `ui/sidebar.lua`.
   The sidebar shows one source at a time: a live job or a history entry.
+- Agents that take MCP servers on the ACP connection (`mcpCapabilities.acp`;
+  Claude's adapter) get conduit's own `read`/`edit`/`write` tools
+  (`tools/`), and their built-in file tools are turned off through
+  `_meta.claudeCode.options.disallowedTools`. Edits go into the buffer of an
+  open file (unsaved) or straight to disk for files nobody has open. The
+  permission request for an edit claims its lines (locked, `ui/lock.lua`); the
+  `tools/call` that follows applies it, after the user leaves insert mode.
+  Inline requests then use the tool too (`<edited>` replies instead of
+  `<replace>`), and shell commands that write files are refused
+  (`edits.write_commands`). Everything else falls back to `changes.lua`.
+- conduit asks for ACP v2 and initializes again with v1 when the agent answers
+  v1. On v2, `acp.v2` turns every message into the v1 shape on the way in (and
+  renames requests on the way out), so only `agent/` knows the version.
 - Everything agent→client goes through the sandbox first (`agent/requests.lua`, `agent/terminals.lua`): `fs/*` paths
   (`_guard_paths`), `terminal/create` (policy, then OS isolation) and
   `session/request_permission` (`_handle_permission_request`: the policy picks an
@@ -205,7 +229,10 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   them. The live isolation check only runs where an OS sandbox exists.
 - The mock runs under `nvim -l`, so it can use `vim.json`. It reads stdin
   synchronously; `request()` blocks until the matching response arrives.
-- The mock takes flags: `--legacy` (modes/models instead of configOptions),
+- The mock takes flags: `--acp-mcp` (`mcpCapabilities.acp`: conduit's tools;
+  prompts `mcp-list`, `mcp-call <json>`, and inline edits through the tool),
+  `--v2` (answers a v2 `initialize` with v2; `--v2-idle-first` ends turns
+  before answering the prompt), `--legacy` (modes/models instead of configOptions),
   `--threads=close,...` (session capabilities), `--mcp=http,sse` (MCP
   transports) and `--no-image` (no `promptCapabilities.image`; image blocks are
   echoed as `image <name> <mime> <bytes>`).
@@ -301,6 +328,26 @@ doc/conduit.txt         Vimdoc; keep in sync with README.md
   rules), Claude Code's own `sandbox.enabled`, and no bypass mode. Verified
   against claude-agent-acp 0.112: `ls` is allowed, `sudo ls` refused, anything
   else asked, all by the policy.
+- **conduit's tools, as Claude's adapter sees them.** They're named
+  `mcp__conduit__<tool>` in tool calls (`name`, `_meta.claudeCode.toolName`),
+  which is how `edits.tools.tool_of_call` spots them in permission requests
+  and `changes.lua` skips them. The adapter bridges `type = "acp"` servers to a
+  local MCP 2026-07-28 HTTP endpoint and forwards each request as
+  `mcp/message`, with the session and tool call id: `server/discover`,
+  `tools/list`, `tools/call`, each with its version in `params._meta`
+  (`initialize` never reaches the client). Claude Code's sandbox
+  `filesystem.denyWrite` wins over `allowWrite`, so denying the project would
+  stop builds writing there: shell writes are refused by pattern instead.
+- **ACP v2 turns end with a notification.** `session/prompt` answers at once
+  with a message id; the turn ends with `state_update` → `idle` (its
+  `stopReason`). The idle can arrive before the prompt's answer, and an idle
+  from before the prompt was taken up isn't this turn's (`Agent:_on_state_update`).
+  Tool calls only arrive as `tool_call_update`: the first per id is read as a
+  `tool_call`.
+- **Locks undo, they don't block.** Neovim has no read-only ranges. Typing is
+  stopped in `InsertCharPre`; everything else is undone after the fact from a
+  shadow copy of the buffer kept up to date in `on_lines` (buffers can't be
+  changed inside it). conduit's own writes go through `lock.as_conduit`.
 - **Agents write files themselves.** Claude's adapter never calls
   `fs/write_text_file`; Claude Code edits the disk, and its Edit diffs are
   snippets, not whole files. So `changes.lua` snapshots a file when a running

@@ -2672,6 +2672,321 @@ test("sandbox: sessions route the agent's own commands back through the policy",
     assert(m == vim.NIL or m == nil, vim.inspect(m))
 end)
 
+---The session/new result's `_meta` echo (mcpServers, sessionMeta) for `agent`.
+---@param agent conduit.Agent
+---@param opts? table
+---@return table
+local function session_echo(agent, opts)
+    local done, result
+    agent:start(function()
+        agent:new_session(vim.fn.getcwd(), null_handler, function(_, sid, r)
+            agent:close_session(assert(sid))
+            done, result = true, r
+        end, nil, opts)
+    end)
+    wait_for(function()
+        return done
+    end, "session")
+    return assert(result)._meta
+end
+
+---Run one of conduit's tools through the mock (`mcp-call`) and return what the agent got.
+---@param s conduit.test.Session
+---@param tool string
+---@param args table
+---@param permission? boolean
+---@return string
+local function tool_call(s, tool, args, permission)
+    s.text = ""
+    send(s, "mcp-call " .. vim.json.encode({ tool = tool, args = args, permission = permission }))
+    return s.text
+end
+
+test("tools: agents that host MCP on the connection get conduit's tools instead of theirs", function()
+    local config = require("conduit.config").options
+    local agent = extra_agent("tooled", "--acp-mcp")
+    local echo = session_echo(agent)
+    local own = vim.tbl_filter(function(server)
+        return server.type == "acp"
+    end, echo.mcpServers)
+    assert(#own == 1 and own[1].name == "conduit" and own[1].serverId == "conduit-tooled", vim.inspect(echo))
+    local disallowed = echo.sessionMeta.claudeCode.options.disallowedTools
+    assert(vim.tbl_contains(disallowed, "Edit") and vim.tbl_contains(disallowed, "Write"), vim.inspect(echo))
+    -- The sandbox's own meta is still there.
+    assert(echo.sessionMeta.claudeCode.options.settings.permissions, vim.inspect(echo))
+
+    -- The user's own disallowed tools are kept.
+    config.agents.tooled.session_meta = { claudeCode = { options = { disallowedTools = { "WebFetch" } } } }
+    disallowed = session_echo(agent).sessionMeta.claudeCode.options.disallowedTools
+    assert(vim.tbl_contains(disallowed, "WebFetch") and vim.tbl_contains(disallowed, "Edit"), vim.inspect(disallowed))
+    config.agents.tooled.session_meta = nil
+
+    -- Not for the idle preload session, nor with edits.route = "disk", nor agents without it.
+    assert(#session_echo(agent, { mcp = false, tools = false }).mcpServers == 0)
+    config.edits.route = "disk"
+    echo = session_echo(agent)
+    config.edits.route = "auto"
+    assert(#echo.mcpServers == 0 and echo.sessionMeta.claudeCode.options.disallowedTools == nil, vim.inspect(echo))
+    echo = session_echo(assert(agents.get_or_create()))
+    assert(#echo.mcpServers == 0, vim.inspect(echo))
+
+    local s = session("tooled")
+    send(s, "mcp-list")
+    assert(s.text == "conduit.nvim 2026-07-28: read,edit,write", s.text)
+    drop_agent("tooled")
+end)
+
+test("tools: edits to an open file go into its buffer, unsaved, and into the history", function()
+    clear_history()
+    extra_agent("tooled", "--acp-mcp")
+    local path = temp_file({ "one", "two", "three" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    -- Unsaved work of the user's: the agent sees it and edits around it.
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "ONE (mine)" })
+    local s = session("tooled")
+    local read = tool_call(s, "read", { file_path = path })
+    assert(read == "result false      1\tONE (mine)\n     2\ttwo\n     3\tthree", read)
+    local out = tool_call(s, "edit", { file_path = path, old_string = "two", new_string = "TWO\nTWO2" })
+    assert(out:find("^result false Edited") and out:find("unsaved", 1, true), out)
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "ONE (mine)", "TWO", "TWO2", "three" }))
+    assert(vim.bo[buf].modified)
+    -- Nothing reached the disk.
+    assert(vim.deep_equal(vim.fn.readfile(path), { "one", "two", "three" }))
+    local entry = assert(history_entries()[1])
+    assert(entry.kind == "edit" and entry.file == path and entry.agent == "tooled", vim.inspect(entry))
+    assert(vim.deep_equal(entry.old, { "two" }) and vim.deep_equal(entry.new, { "TWO", "TWO2" }), vim.inspect(entry))
+    assert(entry.line1 == 2 and entry.line2 == 3, vim.inspect(entry))
+    -- It reverts like an inline edit.
+    assert(require("conduit.history.revert").revert_entry(entry))
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "ONE (mine)", "two", "three" }))
+    -- The agent's tool calls aren't mistaken for its own disk edits.
+    assert(#vim.tbl_filter(function(e)
+        return e.kind == "change"
+    end, history_entries()) == 0)
+    changes_cleanup()
+    drop_agent("tooled")
+end)
+
+test("tools: files nobody has open are changed on disk, and created", function()
+    extra_agent("tooled", "--acp-mcp")
+    local path = temp_file({ "a", "b" })
+    local s = session("tooled")
+    local out = tool_call(s, "edit", { file_path = path, old_string = "b", new_string = "B" })
+    assert(out:find("on disk", 1, true), out)
+    assert(vim.deep_equal(vim.fn.readfile(path), { "a", "B" }))
+    assert(require("conduit.fs").find_buf(path) == nil, "no buffer was left behind")
+    local new = require("conduit.fs").canonical_path(vim.fn.tempname()) .. "/dir/new.txt"
+    out = tool_call(s, "write", { file_path = new, content = "hello\n" })
+    assert(out:find("^result false Created"), out)
+    assert(vim.deep_equal(vim.fn.readfile(new), { "hello" }))
+    drop_agent("tooled")
+end)
+
+test("tools: mistakes and refusals go back to the agent as tool errors", function()
+    extra_agent("tooled", "--acp-mcp")
+    local path = temp_file({ "x", "x" })
+    local s = session("tooled")
+    local out = tool_call(s, "edit", { file_path = path, old_string = "nope", new_string = "y" })
+    assert(out:find("^result true old_string was not found"), out)
+    out = tool_call(s, "edit", { file_path = path, old_string = "x", new_string = "y" })
+    assert(out:find("^result true old_string matches 2 places"), out)
+    out = tool_call(s, "edit", { file_path = path, old_string = "x" })
+    assert(out == "result true missing new_string", out)
+    out = tool_call(s, "read", { file_path = "/etc/hostname" })
+    assert(out:find("^result true blocked by the conduit sandbox"), out)
+    out = tool_call(s, "edit", { file_path = path .. ".missing", old_string = "a", new_string = "b" })
+    assert(out:find("does not exist; create it with write", 1, true), out)
+    assert(vim.deep_equal(vim.fn.readfile(path), { "x", "x" }))
+    drop_agent("tooled")
+end)
+
+test("lock: locked lines can't be typed in, deleted or replaced; lines around them can", function()
+    local lock = require("conduit.ui.lock")
+    vim.cmd.enew()
+    local buf = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "locked 1", "locked 2", "z" })
+    local id = lock.lock(buf, 1, 2)
+    local function lines()
+        return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    end
+    capture_notify(function()
+        -- Typing in a locked line does nothing.
+        vim.cmd("normal! 2GAxx")
+        assert(lines()[2] == "locked 1", vim.inspect(lines()))
+        -- Deleting or replacing one is undone.
+        vim.cmd("3delete")
+        wait_for(function()
+            return lines()[3] == "locked 2"
+        end, "delete undone")
+        vim.cmd("2,3s/locked/gone/")
+        wait_for(function()
+            return lines()[2] == "locked 1"
+        end, "substitute undone")
+        -- The undo is joined to the change: `u` doesn't bring the change back.
+        vim.cmd("silent undo")
+        vim.wait(50)
+        assert(vim.deep_equal(lines(), { "a", "locked 1", "locked 2", "z" }), vim.inspect(lines()))
+    end)
+    -- Lines above move the lock; lines right after it are free.
+    vim.cmd("normal! ggOtop")
+    vim.cmd("normal! 4Goafter")
+    assert(vim.deep_equal(lines(), { "top", "a", "locked 1", "locked 2", "after", "z" }), vim.inspect(lines()))
+    local first, last = lock.rows(buf, id)
+    assert(first == 2 and last == 3, ("%s %s"):format(first, last))
+    -- conduit's own changes go through.
+    lock.as_conduit(function()
+        vim.api.nvim_buf_set_lines(buf, 2, 3, false, { "agent" })
+    end)
+    assert(lines()[3] == "agent")
+    lock.unlock(buf, id)
+    vim.cmd("3delete")
+    vim.wait(50)
+    assert(lines()[3] == "locked 2", vim.inspect(lines()))
+    vim.cmd("bwipeout!")
+end)
+
+test("tools: the agent's shell commands can't write files around conduit's tools", function()
+    local config = require("conduit.config").options
+    local agent = extra_agent("tooled", "--acp-mcp")
+    local call = { toolCallId = "sh", kind = "execute", rawInput = { command = "sed -i 's/a/b/' x.lua" } }
+    local function answer()
+        local got
+        agent:_handle_permission_request(null_handler, {
+            toolCall = call,
+            options = {
+                { optionId = "allow", name = "Allow", kind = "allow_once" },
+                { optionId = "reject", name = "Reject", kind = "reject_once" },
+            },
+        }, function(_, result)
+            got = result.outcome.optionId
+        end)
+        return got
+    end
+    local msgs = capture_notify(function()
+        assert(answer() == "reject")
+    end)
+    assert(msgs[1]:find("edit or write tool", 1, true), vim.inspect(msgs))
+    -- Agents on their own tools may still use sed.
+    config.edits.route = "disk"
+    assert(answer() == "allow")
+    config.edits.route = "auto"
+    drop_agent("tooled")
+end)
+
+test("tools: inline edits are made with the edit tool, into the buffer", function()
+    clear_history()
+    local config = require("conduit.config").options
+    extra_agent("tooled", "--acp-mcp")
+    config.inline.agent = "tooled"
+    local path = temp_file({ "keep", "local a = 1", "local b = 2", "keep" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    local job = assert(conduit.inline(2, 3, "uppercase it"))
+    wait_turn(job)
+    assert(job.tools_mode and job.kind == "edit", vim.inspect({ job.tools_mode, job.kind, job.text }))
+    assert(
+        vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "keep", "LOCAL A = 1", "LOCAL B = 2", "keep" })
+    )
+    -- No sidebar for an edit, one history entry, and nothing on disk.
+    assert(require("conduit.ui.sidebar").source.job ~= job)
+    local edits_made = vim.tbl_filter(function(e)
+        return e.kind == "edit"
+    end, history_entries())
+    assert(#edits_made == 1 and edits_made[1].prompt == "uppercase it", vim.inspect(edits_made))
+    assert(vim.fn.readfile(path)[2] == "local a = 1")
+    -- Questions are still answered in the sidebar.
+    job = assert(conduit.inline(2, 3, "explain it"))
+    wait_turn(job)
+    assert(job.kind == "answer" and sidebar_text():find("adds", 1, true), sidebar_text())
+    config.inline.agent = nil
+    reset_sidebar()
+    changes_cleanup()
+    drop_agent("tooled")
+end)
+
+test("tools: a pending edit locks its lines, and review can refuse it", function()
+    local config = require("conduit.config").options
+    local lock = require("conduit.ui.lock")
+    extra_agent("tooled", "--acp-mcp")
+    local path = temp_file({ "keep", "old", "keep too" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    local s = session("tooled")
+    config.edits.review = true
+    local seen = {} ---@type table
+    local prompts = with_select(function(items)
+        -- While the user decides, the line is locked; the rest of the buffer isn't.
+        seen.locked = lock.is_locked(buf, 1) and not lock.is_locked(buf, 0)
+        vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "typed over" })
+        lock.check(buf)
+        seen.restored = vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1]
+        vim.api.nvim_buf_set_lines(buf, 0, 1, false, { "mine" })
+        lock.check(buf)
+        seen.free = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+        return items[1]
+    end, function()
+        local out = tool_call(s, "edit", { file_path = path, old_string = "old", new_string = "new" })
+        assert(out:find("^result false Edited"), out)
+    end)
+    assert(#prompts == 1, vim.inspect(prompts))
+    assert(seen.locked and seen.restored == "old" and seen.free == "mine", vim.inspect(seen))
+    assert(vim.deep_equal(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "mine", "new", "keep too" }))
+    assert(not lock.is_locked(buf, 1), "the lock is released once the edit lands")
+
+    -- Refused: nothing changes and the lock goes.
+    with_select(function(items)
+        return items[#items]
+    end, function()
+        local out = tool_call(s, "edit", { file_path = path, old_string = "new", new_string = "newer" })
+        assert(out == "refused", out)
+    end)
+    assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "new" and not lock.is_locked(buf, 1))
+    config.edits.review = false
+    changes_cleanup()
+    drop_agent("tooled")
+end)
+
+test("tools: an edit waits while the user types in its buffer", function()
+    extra_agent("tooled", "--acp-mcp")
+    local path = temp_file({ "a", "b" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    local s = session("tooled")
+    send(s, "hello")
+    local orig = vim.api.nvim_get_mode
+    local typing = true
+    vim.api.nvim_get_mode = function()
+        return { mode = typing and "i" or "n", blocking = false }
+    end
+    local done = false
+    s.agent:send_prompt(assert(s.session_id), {
+        {
+            type = "text",
+            text = "mcp-call "
+                .. vim.json.encode({ tool = "edit", args = { file_path = path, old_string = "b", new_string = "B" } }),
+        },
+    }, function()
+        done = true
+    end)
+    vim.wait(300, function()
+        return done
+    end)
+    local ok, err = pcall(function()
+        assert(not done and vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "b", "applied while typing")
+        typing = false
+        vim.api.nvim_exec_autocmds("InsertLeave", { buffer = buf })
+        wait_for(function()
+            return done
+        end, "the edit after insert mode")
+    end)
+    vim.api.nvim_get_mode = orig
+    assert(ok, err)
+    assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "B")
+    changes_cleanup()
+    drop_agent("tooled")
+end)
+
 test("sandbox: isolation keeps terminal commands to the roots and off the network", function()
     local bwrap = sandbox_isolation.wrap_for_backend({ "make" }, "bwrap", "/proj")
     assert(bwrap[1] == "bwrap" and vim.tbl_contains(bwrap, "--unshare-net"), vim.inspect(bwrap))
@@ -3317,4 +3632,91 @@ test("status: usage_update records context use for the session", function()
     local info = require("conduit.ui.status").session_status(s.agent, s.session_id)
     assert(info.context and info.context.percent == 42, vim.inspect(info.context))
     assert(info.model and info.effort and info.state == "ready", vim.inspect(info))
+end)
+
+-- ACP v2 ----------------------------------------------------------------------
+
+test("acp v2: agents that speak v2 get it; the rest fall back to v1", function()
+    local v1 = assert(agents.get_or_create())
+    v1:start(function() end)
+    wait_for(function()
+        return v1.state == "ready"
+    end, "v1 agent")
+    assert(v1.version == 1, tostring(v1.version))
+    local agent = extra_agent("v2", "--v2", "--acp-mcp")
+    assert(agent.version == 2, tostring(agent.version))
+    local caps = assert(agent.info).agentCapabilities
+    assert(caps.promptCapabilities.image == true and caps.mcpCapabilities.acp == true, vim.inspect(caps))
+    assert(agent:has_session_capability("close"))
+    -- No client file system or terminals in v2.
+    local s = session("v2")
+    send(s, "caps")
+    assert(s.text == "\ncaps {}" or s.text == "\ncaps []", s.text)
+    -- A turn ends with the state_update to idle.
+    s.text = ""
+    send(s, "hello")
+    assert(s.text:find("you said: hello", 1, true), s.text)
+    -- Commands come with session/new; options are set the v2 way.
+    assert(#agent:get_commands(s.session_id) == 2)
+    local set_err
+    local done = false
+    agent:set_option(assert(s.session_id), "effort", "low", function(err)
+        set_err, done = err, true
+    end)
+    wait_for(function()
+        return done
+    end, "set_config_option")
+    assert(not set_err, set_err)
+    local effort = assert(require("conduit.acp").options.find_option(agent:get_options(s.session_id), "effort"))
+    assert(effort.current == "low", vim.inspect(effort))
+    drop_agent("v2")
+    -- Or v1 when asked.
+    require("conduit.config").options.agents.pinned =
+        { cmd = vim.v.progpath, args = { "-l", "tests/mock_agent.lua", "--v2" }, protocol = 1 }
+    local pinned = assert(agents.get_or_create("pinned"))
+    pinned:start(function() end)
+    wait_for(function()
+        return pinned.state == "ready"
+    end, "pinned agent")
+    assert(pinned.version == 1, tostring(pinned.version))
+    drop_agent("pinned")
+end)
+
+test("acp v2: a turn whose idle arrives before the prompt's answer still ends", function()
+    extra_agent("early", "--v2", "--v2-idle-first")
+    local s = session("early")
+    send(s, "hello")
+    assert(s.text:find("you said: hello", 1, true), s.text)
+    drop_agent("early")
+end)
+
+test("acp v2: tool calls, permission requests and display terminals", function()
+    extra_agent("v2", "--v2", "--acp-mcp")
+    local s = session("v2")
+    -- A permission request's subject goes through the policy: this one names a path outside.
+    capture_notify(function()
+        send(s, "run")
+    end)
+    assert(s.text:find("chose reject", 1, true) and s.decisions.r1 == "deny", s.text)
+    assert(s.tools.r1 and s.tools.r1.title == "echo one\necho two", vim.inspect(s.tools.r1))
+    -- Commands the agent ran itself arrive as terminal updates.
+    s.text = ""
+    send(s, "display")
+    local term = assert(s.agent:find_terminal("disp-1"))
+    assert(term:output_text():find("building\n", 1, true), term:output_text())
+    assert(term:exit_description() == "exit code 2", tostring(term:exit_description()))
+    -- conduit's tools work the same.
+    local path = temp_file({ "a", "b" })
+    vim.cmd.edit(path)
+    local buf = vim.api.nvim_get_current_buf()
+    s.text = ""
+    send(
+        s,
+        "mcp-call "
+            .. vim.json.encode({ tool = "edit", args = { file_path = path, old_string = "b", new_string = "B" } })
+    )
+    assert(s.text:find("^result false Edited"), s.text)
+    assert(vim.api.nvim_buf_get_lines(buf, 1, 2, false)[1] == "B")
+    changes_cleanup()
+    drop_agent("v2")
 end)

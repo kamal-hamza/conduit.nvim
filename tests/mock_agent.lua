@@ -31,6 +31,23 @@
 -- MCP: `--mcp=http,sse` advertises those transports. Every session method echoes
 -- the `mcpServers` it received in `_meta.mcpServers`.
 --
+-- Client-hosted MCP (`--acp-mcp`): advertises `mcpCapabilities.acp` and keeps
+-- the `type = "acp"` server each session declares. `mcp-list` asks it for
+-- `server/discover` and `tools/list` and says the tool names. `mcp-call <json>`
+-- takes `{ tool, args, permission? }`: reports the tool call (named
+-- `mcp__<server>__<tool>`, as Claude's adapter does), asks permission unless
+-- `permission = false`, then sends `tools/call` through `mcp/message` and says
+-- `result <isError> <text>`. Inline edit requests that offer the edit tool get
+-- the selection upper-cased through it, then `<edited>` and a summary.
+--
+-- ACP v2 (`--v2`): answers a v2 `initialize` with v2 (`info`, `capabilities`),
+-- reports tool calls as `tool_call_update`, permission requests with a
+-- `subject`, diffs as `changes`, display terminals as `terminal_update` and
+-- `terminal_output_chunk`, and config options by `configId`. `session/prompt`
+-- answers with a message id at once and the turn ends with a `state_update` to
+-- idle (`--v2-idle-first`: the idle comes before the answer). Without `--v2`,
+-- a v2 `initialize` gets a v1 answer, and the client initializes again.
+--
 -- Terminals: `term <json>` takes `{ create = <terminal/create params>, steps = {...} }`,
 -- creates the terminal, shows it in a tool call, then runs each step: "wait",
 -- "output", "kill", "release", or "sleep:<ms>". Each result (or error) is said on
@@ -52,7 +69,16 @@ for _, a in ipairs(argv) do
     for transport in (a:match("^%-%-mcp=(.+)$") or ""):gmatch("[^,]+") do
         mcp_caps[transport] = true
     end
+    if a == "--acp-mcp" then
+        mcp_caps.acp = true
+    end
 end
+-- The client-hosted MCP server each session declared, by session id.
+local acp_servers = {}
+local speaks_v2 = vim.tbl_contains(argv, "--v2")
+local idle_first = vim.tbl_contains(argv, "--v2-idle-first")
+-- The version `initialize` settled on.
+local protocol = 1
 
 ---@class MockSession
 ---@field cwd string
@@ -88,8 +114,73 @@ local function send(msg)
     io.stdout:write(vim.json.encode(msg) .. "\n")
 end
 
+---A v1 update as a v2 agent sends it (one or more updates).
+---@param u table
+---@return table[]
+local function as_v2(u)
+    local out = {}
+    u = vim.deepcopy(u)
+    if u.sessionUpdate == "tool_call" then
+        u.sessionUpdate = "tool_call_update"
+    end
+    if u.sessionUpdate == "plan" then
+        return {}
+    end
+    if type(u.content) == "table" and u.sessionUpdate == "tool_call_update" then
+        for i, item in ipairs(u.content) do
+            if item.type == "diff" then
+                local op = item.oldText == nil and "add" or "modify"
+                u.content[i] = { type = "diff", changes = { { operation = op, path = item.path } } }
+            end
+        end
+    end
+    local meta = u._meta
+    if type(meta) == "table" then
+        local info = meta.terminal_info or meta.terminal_output_delta or meta.terminal_exit
+        if info then
+            local tid = info.terminal_id
+            u._meta = nil
+            if meta.terminal_info then
+                u.content = { { type = "terminal", terminalId = tid } }
+            end
+            if meta.terminal_info or meta.terminal_exit then
+                local exit = meta.terminal_exit
+                table.insert(out, {
+                    sessionUpdate = "terminal_update",
+                    terminalId = tid,
+                    exitStatus = exit and { exitCode = exit.exit_code } or nil,
+                })
+            end
+            if meta.terminal_output_delta then
+                local chunk = { sessionUpdate = "terminal_output_chunk", terminalId = tid }
+                chunk.data = meta.terminal_output_delta.data
+                table.insert(out, chunk)
+            end
+        end
+        if u._meta and u._meta.claudeCode then
+            -- v2 names the tool itself.
+            u._meta = nil
+        end
+    end
+    table.insert(out, 1, u)
+    return out
+end
+
 local next_id = 0
 local function request(method, params)
+    if protocol == 2 and method == "session/request_permission" then
+        local call = params.toolCall or {}
+        params = {
+            sessionId = params.sessionId,
+            title = call.title or "Run a tool",
+            subject = {
+                type = "tool_call",
+                toolCall = as_v2(vim.tbl_extend("force", call, { sessionUpdate = "tool_call" }))[1],
+            },
+            options = params.options,
+        }
+        params.subject.toolCall.sessionUpdate = nil
+    end
     next_id = next_id + 1
     local id = next_id
     send({ id = id, method = method, params = params })
@@ -107,7 +198,9 @@ local function update(sid, u)
     if s and RECORDED[u.sessionUpdate] then
         table.insert(s.history, u)
     end
-    send({ method = "session/update", params = { sessionId = sid, update = u } })
+    for _, one in ipairs(protocol == 2 and as_v2(u) or { u }) do
+        send({ method = "session/update", params = { sessionId = sid, update = one } })
+    end
 end
 
 local function say(sid, text)
@@ -198,6 +291,26 @@ end
 local client_caps = {}
 
 handlers.initialize = function(params)
+    if speaks_v2 and params.protocolVersion >= 2 then
+        protocol = 2
+        client_caps = params.capabilities or {}
+        local mcp = vim.empty_dict()
+        for transport in pairs(mcp_caps) do
+            mcp[transport] = vim.empty_dict()
+        end
+        return {
+            protocolVersion = 2,
+            info = { name = "mock", version = "2" },
+            capabilities = {
+                session = {
+                    prompt = { embeddedContext = vim.empty_dict(), image = images and vim.empty_dict() or nil },
+                    mcp = mcp,
+                },
+            },
+            authMethods = {},
+        }
+    end
+    protocol = 1
     client_caps = params.clientCapabilities or {}
     local session_caps = vim.empty_dict()
     for _, cap in ipairs({ "list", "resume", "close", "delete", "fork", "title" }) do
@@ -219,13 +332,14 @@ end
 
 local function config_options()
     local out = {}
+    local key = protocol == 2 and "configId" or "id"
     for _, id in ipairs({ "model", "effort" }) do
         local current, values = unpack(config[id])
         local options = vim.tbl_map(function(v)
             return { value = v, name = v:upper() }
         end, values)
         table.insert(out, {
-            id = id,
+            [key] = id,
             name = id,
             category = id == "effort" and "thought_level" or id,
             type = "select",
@@ -240,7 +354,18 @@ local sessions = 0
 handlers["session/new"] = function(params)
     sessions = sessions + 1
     local sid = sessions == 1 and "mock-session" or ("mock-session-" .. sessions)
+    for _, server in ipairs(params.mcpServers or {}) do
+        if server.type == "acp" then
+            acp_servers[sid] = server
+        end
+    end
     store[sid] = { cwd = params.cwd, updated_at = now(), history = {} }
+    if protocol == 2 then
+        local commands = vim.tbl_map(function(c)
+            return vim.tbl_extend("force", c, { type = "command" })
+        end, COMMANDS)
+        return { sessionId = sid, configOptions = config_options(), availableCommands = commands }
+    end
     advertise(sid)
     if legacy then
         return {
@@ -259,6 +384,9 @@ handlers["session/new"] = function(params)
 end
 
 handlers["session/set_config_option"] = function(params)
+    if protocol == 2 and params.type ~= "id" then
+        return nil, { code = -32602, message = "set_config_option needs a type in v2" }
+    end
     config[params.configId][1] = params.value
     return { configOptions = config_options() }
 end
@@ -455,6 +583,84 @@ local function disk_change(sid, op, path)
     return { stopReason = "end_turn" }
 end
 
+---An inner MCP request to the session's client-hosted server.
+---@param sid string
+---@param method string
+---@param params table
+---@param tool_call_id? string
+---@return table? result, table? err
+local function mcp_request(sid, method, params, tool_call_id)
+    local server = acp_servers[sid]
+    if not server then
+        return nil, { message = "no client-hosted MCP server" }
+    end
+    params._meta = {
+        ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+        ["io.modelcontextprotocol/clientCapabilities"] = vim.empty_dict(),
+    }
+    local outer, err = request("mcp/message", {
+        serverId = server.serverId,
+        requestId = "r" .. next_id,
+        method = method,
+        params = params,
+        sessionId = sid,
+        toolCallId = tool_call_id,
+    })
+    if err then
+        return nil, err
+    end
+    return outer.result, outer.error
+end
+
+local mcp_calls = 0
+
+---`mcp-call`: one of the client's tools, the way Claude's adapter runs it.
+---@param sid string
+---@param spec { tool: string, args: table, permission?: boolean }
+---@param quiet? boolean Don't say the result (inline edits say `<edited>` instead)
+local function mcp_call(sid, spec, quiet)
+    mcp_calls = mcp_calls + 1
+    local id = "mcp-" .. mcp_calls
+    local name = ("mcp__%s__%s"):format(acp_servers[sid] and acp_servers[sid].name or "?", spec.tool)
+    update(sid, {
+        sessionUpdate = "tool_call",
+        toolCallId = id,
+        name = name,
+        title = name,
+        kind = "other",
+        status = "pending",
+        rawInput = spec.args,
+        _meta = { claudeCode = { toolName = name } },
+    })
+    if spec.permission ~= false then
+        local perm = request("session/request_permission", {
+            sessionId = sid,
+            toolCall = { toolCallId = id, rawInput = spec.args, _meta = { claudeCode = { toolName = name } } },
+            options = {
+                { optionId = "allow", name = "Allow", kind = "allow_once" },
+                { optionId = "reject", name = "Reject", kind = "reject_once" },
+            },
+        })
+        if perm.outcome.optionId ~= "allow" then
+            update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "failed" })
+            if not quiet then
+                say(sid, "refused")
+            end
+            return { stopReason = "end_turn" }
+        end
+    end
+    local result, err = mcp_request(sid, "tools/call", { name = name, arguments = spec.args }, id)
+    update(sid, { sessionUpdate = "tool_call_update", toolCallId = id, status = "completed" })
+    if quiet then
+        return { stopReason = "end_turn" }
+    elseif err then
+        say(sid, "error " .. vim.json.encode(err))
+    else
+        say(sid, ("result %s %s"):format(tostring(result.isError), result.content[1].text))
+    end
+    return { stopReason = "end_turn" }
+end
+
 ---`run`: a multi-line command whose permission request carries the details
 ---itself (`run-argv` sends the command as a `bash -lc` argv). Replies with the
 ---chosen option.
@@ -559,6 +765,17 @@ handlers["session/prompt"] = function(params)
     local inline_request = text:match("Request: (.-)\n\nLines")
     if inline_request and inline_request:match("^run") then
         return run_command(sid, false)
+    end
+    local tool_file = text:match("The selected lines are in `(.-)`%.")
+    if inline_request and code and tool_file and not inline_request:match("^explain") then
+        -- With the client's edit tool: change the lines through it, then say so.
+        mcp_call(sid, {
+            tool = "edit",
+            args = { file_path = tool_file, old_string = code, new_string = code:upper() },
+        }, true)
+        say(sid, "<edi")
+        say(sid, "ted> upper-cased the lines")
+        return { stopReason = "end_turn" }
     end
     if inline_request and code then
         if inline_request:match("^short") then
@@ -671,6 +888,30 @@ handlers["session/prompt"] = function(params)
     if text == "display" then
         return display_terminal(sid)
     end
+    local call = text:match("^mcp%-call (.+)$")
+    if call then
+        return mcp_call(sid, vim.json.decode(call))
+    end
+    if text == "mcp-list" then
+        local discovered, derr = mcp_request(sid, "server/discover", {})
+        local listed, lerr = mcp_request(sid, "tools/list", {})
+        if derr or lerr then
+            say(sid, "error " .. vim.json.encode(derr or lerr))
+        else
+            local names = vim.tbl_map(function(t)
+                return t.name
+            end, listed.tools)
+            say(
+                sid,
+                ("%s %s: %s"):format(
+                    discovered._meta["io.modelcontextprotocol/serverInfo"].name,
+                    discovered.supportedVersions[1],
+                    table.concat(names, ",")
+                )
+            )
+        end
+        return { stopReason = "end_turn" }
+    end
     if text == "caps" then
         say(sid, "\ncaps " .. vim.json.encode(client_caps))
         return { stopReason = "end_turn" }
@@ -754,7 +995,19 @@ local OPENS_SESSION = {
 for line in io.lines() do
     local msg = vim.json.decode(line)
     local handler = msg.method and handlers[msg.method]
-    if msg.id ~= nil and handler then
+    if msg.id ~= nil and handler and protocol == 2 and msg.method == "session/prompt" then
+        -- v2: the prompt is answered at once; the turn ends with a state_update.
+        local sid = msg.params.sessionId
+        if not idle_first then
+            send({ id = msg.id, result = { messageId = "m" .. msg.id } })
+        end
+        update(sid, { sessionUpdate = "state_update", state = "running" })
+        local result = handler(msg.params)
+        update(sid, { sessionUpdate = "state_update", state = "idle", stopReason = result.stopReason })
+        if idle_first then
+            send({ id = msg.id, result = { messageId = "m" .. msg.id } })
+        end
+    elseif msg.id ~= nil and handler then
         local result, err = handler(msg.params or {})
         if type(result) == "table" and OPENS_SESSION[msg.method] then
             rawset(

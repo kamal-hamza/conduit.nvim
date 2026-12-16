@@ -6,22 +6,26 @@ local M = {}
 
 -- Replies that start with this are edits.
 M.REPLACE = "<replace>"
+-- Replies that start with this made their edits with conduit's edit tool.
+M.EDITED = "<edited>"
 
 ---Whether the reply so far is an edit or an answer, or nil while it could
 ---still be either (e.g. "<rep").
 ---@param reply string
 ---@param mode conduit.InlineMode
+---@param marker? string What an edit starts with (default `<replace>`)
 ---@return "edit"|"answer"|nil
-function M.classify(reply, mode)
+function M.classify(reply, mode, marker)
+    marker = marker or M.REPLACE
     if mode == "edit" then
         return "edit"
     elseif mode == "ask" then
         return "answer"
     end
     local head = reply:gsub("^%s+", "")
-    if vim.startswith(head, M.REPLACE) then
+    if vim.startswith(head, marker) then
         return "edit"
-    elseif #head >= #M.REPLACE or not vim.startswith(M.REPLACE, head) then
+    elseif #head >= #marker or not vim.startswith(marker, head) then
         return "answer"
     end
 end

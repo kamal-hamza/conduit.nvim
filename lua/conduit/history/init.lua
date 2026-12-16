@@ -191,6 +191,37 @@ function M.record_edit(job, first, old, new)
     append_record(entry)
 end
 
+---An edit the agent made through conduit's own tools (`tools.files`).
+---@class conduit.AgentEditRecord
+---@field file string
+---@field first integer 0-based first row it replaced
+---@field old string[]
+---@field new string[]
+---@field created? boolean It made the file
+---@field prompt? string
+---@field agent? string
+
+---Remember an edit the agent made through conduit's tools: an `edit` entry,
+---revertible like an inline edit while the lines still hold it.
+---@param edit conduit.AgentEditRecord
+function M.record_agent_edit(edit)
+    local line1, line2 = record.edit_range(edit.first, edit.new)
+    append_record({
+        id = new_id(),
+        time = os.time(),
+        kind = "edit",
+        file = edit.file,
+        line1 = line1,
+        line2 = line2,
+        prompt = edit.prompt or "",
+        agent = edit.agent,
+        old = edit.old,
+        new = edit.new,
+        created = edit.created,
+        outcome = "applied",
+    })
+end
+
 ---@class conduit.ChangeRecord
 ---@field file string
 ---@field diff string

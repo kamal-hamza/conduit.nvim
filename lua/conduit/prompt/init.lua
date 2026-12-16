@@ -5,6 +5,7 @@ local reply = require("conduit.prompt.reply")
 
 return {
     REPLACE = reply.REPLACE,
+    EDITED = reply.EDITED,
     build = build.build,
     build_project = build.build_project,
     classify = reply.classify,

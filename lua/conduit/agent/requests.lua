@@ -4,10 +4,12 @@
 local Agent = require("conduit.agent.class")
 local acp = require("conduit.acp")
 local changes = require("conduit.changes")
+local edits = require("conduit.edits")
 local fs = require("conduit.fs")
 local log = require("conduit.log")
 local sandbox = require("conduit.sandbox")
 local sandbox_paths = require("conduit.sandbox.paths")
+local tools = require("conduit.tools")
 
 ---Run `fn` if the sandbox lets the agent touch `paths`; otherwise answer with an error.
 ---@param paths string[]
@@ -58,9 +60,14 @@ function Agent:_on_request(method, params, respond)
             end
             respond(err, result)
         end)
+    elseif method == "mcp/message" then
+        tools.handle_message(self, params, respond)
     elseif vim.startswith(method, "terminal/") then
         self:_handle_terminal_request(method, params, respond)
     elseif method == "session/request_permission" then
+        if self.version == acp.v2.VERSION then
+            params = acp.v2.permission_request(params)
+        end
         local session = self.sessions[params.sessionId]
         if not session then
             return respond(nil, acp.session.permission_result(nil))
@@ -80,7 +87,11 @@ function Agent:_handle_permission_request(session, params, respond)
     local call = params.toolCall or {}
     local known = session.tools and session.tools[call.toolCallId]
     local merged = acp.tool.merge(known, call)
-    local decision, reason = sandbox.check_tool(merged, session.cwd)
+    local own = edits.tools.tool_of_call(merged)
+    if own then
+        return tools.answer_permission(self, session, params, merged, own, respond)
+    end
+    local decision, reason = sandbox.check_tool(merged, session.cwd, { block_writes = tools.is_enabled(self) })
     local id = type(call.toolCallId) == "string" and call.toolCallId or ""
     local option = decision ~= "ask" and acp.permission.option_for(params.options, decision) or nil
     if decision == "deny" and not option then

@@ -22,6 +22,10 @@ local GROUPS = {
     ConduitMuted = { link = "Comment" },
     ConduitTitleText = { link = "Title" },
     ConduitInlineAdded = { link = "DiffAdd" },
+    -- Lines an agent edit is about to replace (locked), and the text it will put there.
+    ConduitEditLocked = { link = "DiffChange" },
+    ConduitEditSign = { link = "DiagnosticWarn" },
+    ConduitEditPreview = { link = "DiffAdd" },
     ConduitBackdrop = { bg = "#000000", ctermbg = 0 },
     -- The prompt's header row (model, effort, mode), inside its border.
     ConduitPromptHeader = { link = "ConduitNormal" },

@@ -41,3 +41,16 @@ test("prompt: building requests", function()
     text, _, mode = prompt.build({ instruction = "and?", continues = { text = "before" } }, "edit", where)
     assert(mode == "ask" and text:find("<conversation>\nbefore", 1, true))
 end)
+
+test("prompt: with the edit tool, inline edits are made through it", function()
+    assert(prompt.classify("<edi", "auto", prompt.EDITED) == nil)
+    assert(prompt.classify("<edited> done", "auto", prompt.EDITED) == "edit")
+    assert(prompt.classify("<replace>", "auto", prompt.EDITED) == "answer")
+    local where = { line1 = 1, line2 = 2, path = "a.lua", file = "/p/a.lua", ft = "lua", code = "x" }
+    local text, _, mode = prompt.build({ instruction = "fix it" }, "auto", where)
+    assert(mode == "auto" and text:find("with the edit tool", 1, true) and text:find("`/p/a.lua`", 1, true), text)
+    assert(not text:find("<replace>", 1, true), text)
+    -- Questions and follow-ups don't change anything.
+    text = prompt.build({ instruction = "why?" }, "ask", where)
+    assert(not text:find("edit tool", 1, true), text)
+end)
